@@ -246,8 +246,8 @@ parser changes. `README.md` intentionally has no roadmap.
   `fluidsynth` must be visible at build time
   (`nativeBuildInputs`/`buildInputs`).
 - **CI builds all three platforms, runs no tests** —
-  `.github/workflows/build.yml` (Windows MSYS2-UCRT64 / Ubuntu 26.04 / macOS 14)
-  configures via Meson with `--buildtype=release` and runs
+  `.github/workflows/build.yml` (Windows MSYS2-UCRT64 / Ubuntu 26.04 / macOS
+  latest) configures via Meson with `--buildtype=release` and runs
   `meson compile pack-windows/pack-linux/pack-macos` (assembly lives in
   `build-aux/pack_*.py`, identical for local runs) then only renames + uploads a
   runnable artifact (Windows zip in prefix layout + Inno Setup installer, Linux
