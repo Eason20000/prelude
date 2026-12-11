@@ -202,7 +202,11 @@ pack_windows = custom_target(
         '--stage', meson.project_build_root() / 'stage-win',
         '--output', meson.project_build_root() / '@OUTPUT@',
         '--version', version,
-        '--version-suffix', version_suffix,
+        # Single argument: a separate "--version-suffix -v1.2.0" pair makes
+        # argparse treat the leading dash as a new option and fail with
+        # "expected one argument".
+        '--version-suffix='
+        + version_suffix,
     ]
     + (get_option('installer') ? ['--installer'] : []),
 )
