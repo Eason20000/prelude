@@ -68,7 +68,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkgconf meson ninja-build libgtk-4-dev libadwaita-1-dev libfluidsynth-dev blueprint-compiler gobject-introspection libasound2-dev librsvg2-bin librsvg2-dev desktop-file-utils appstream gettext
       - name: Install system deps (macOS)
         if: runner.os == 'macOS'
-        run: brew install gtk4 libadwaita adwaita-icon-theme meson pkgconf blueprint-compiler dylibbundler fluid-synth
+        # fluidsynth.pc Requires readline, which Homebrew installs keg-only, so
+        # its pkgconfig dir must be on PKG_CONFIG_PATH or build.rs fails with
+        # "Package 'readline', required by 'fluidsynth', not found".
+        run: |
+          brew install gtk4 libadwaita adwaita-icon-theme meson pkgconf blueprint-compiler dylibbundler fluid-synth readline
+          echo "PKG_CONFIG_PATH=$(brew --prefix readline)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
       - name: Install system deps (Windows)
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
