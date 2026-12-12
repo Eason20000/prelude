@@ -7,6 +7,7 @@ project(
 )
 
 i18n = import('i18n')
+gnome = import('gnome')
 
 dependency('gtk4', version: '>= 4.14')
 dependency('libadwaita-1', version: '>= 1.8')
@@ -106,21 +107,62 @@ blueprints = [window_ui, port_settings_ui]
 subdir('data')
 subdir('po')
 subdir('src')
-
-# macOS bundle plist derived from the same APP_ID/VERSION (pack_macos.py
-# consumes the build-tree file, preferring it over the source template).
-plist_conf = configuration_data()
-plist_conf.set('APP_ID', application_id)
-plist_conf.set('VERSION', version)
-info_plist = configure_file(
-    input: 'packaging/macos/Info.plist.in',
-    output: 'Info.plist',
-    configuration: plist_conf,
-)
+subdir('packaging')
 
 # Lint/test entry points shared by local, Nix checkPhase and CI
 # (Rnote pattern): one spelling everywhere.
 if get_option('tests')
+    clippy_args = ['clippy', '--offline', '--manifest-path', cargo_manifest]
+    if get_option('buildtype') == 'release'
+        clippy_args += ['--release']
+    endif
+    clippy_args += ['--', '--deny', 'warnings']
+    ruff = find_program('ruff', required: false)
+    if ruff.found()
+        run_target(
+            'ruff-check',
+            command: [
+                ruff,
+                'check',
+                '--config', meson.project_source_root() / 'ruff.toml',
+                meson.project_source_root() / 'build-aux',
+                meson.project_source_root() / 'android',
+            ],
+        )
+    endif
+    shellcheck = find_program('shellcheck', required: false)
+    if shellcheck.found()
+        run_target(
+            'shellcheck',
+            command: [
+                shellcheck,
+                meson.project_source_root() / 'android/build-android.sh',
+                meson.project_source_root() / 'android/env.sh',
+                meson.project_source_root() / 'android/apply-android-patches.sh',
+                meson.project_source_root() / 'android/build-fluidsynth.sh',
+                meson.project_source_root() / 'android/stage-pkgconfig.sh',
+                meson.project_source_root() / 'build-aux/check-branding.sh',
+                meson.project_source_root() / 'build-aux/check-metadata.sh',
+                meson.project_source_root() / 'build-aux/dist-vendor.sh',
+                meson.project_source_root() / 'packaging/appimage/AppRun',
+                meson.project_source_root() / 'packaging/macos/Prelude',
+            ],
+        )
+    endif
+    actionlint = find_program('actionlint', required: false)
+    if actionlint.found()
+        run_target(
+            'actionlint',
+            command: [
+                actionlint,
+                '-config-file', meson.project_source_root() / '.github/actionlint.yaml',
+                meson.project_source_root() / '.github/workflows/android.yml',
+                meson.project_source_root() / '.github/workflows/build.yml',
+                meson.project_source_root() / '.github/workflows/nix.yml',
+                meson.project_source_root() / '.github/workflows/release.yml',
+            ],
+        )
+    endif
     run_target(
         'cargo-fmt-check',
         command: [
@@ -139,14 +181,7 @@ if get_option('tests')
     )
     run_target(
         'cargo-clippy',
-        command: [
-            cargo,
-            'clippy',
-            '--offline',
-            '--manifest-path', cargo_manifest,
-            '--',
-            '--deny', 'warnings',
-        ],
+        command: [cargo] + clippy_args,
         env: cargo_env,
     )
 endif
@@ -163,90 +198,42 @@ meson.add_dist_script(
 branding_check = run_target(
     'check-branding',
     command: [
-        python3,
-        meson.project_source_root() / 'branding/generate.py',
-        'check',
+        find_program('sh'),
+        meson.project_source_root() / 'build-aux/check-branding.sh',
     ],
 )
 
-# Version drift gate for the files Meson cannot generate (Android metainfo
-# is consumed by Pixiewood from the source tree). Desktop files are already
-# derived via configure_file, so only the Android side needs checking here.
+if host_machine.system() == 'linux'
+    run_target(
+        'check-metadata',
+        command: [
+            find_program('sh'),
+            meson.project_source_root() / 'build-aux/check-metadata.sh',
+            desktop_out,
+            metainfo_out,
+        ],
+    )
+endif
+
+# Version drift gate for files Meson cannot generate from Cargo.toml.
 run_command(
     python3,
     meson.project_source_root() / 'build-aux/check_version.py',
     '--manifest', cargo_manifest,
     '--meson-version', version,
-    '--android-metainfo', meson.project_source_root() / 'android/data/top.vikasmi.Prelude.metainfo.xml',
     check: true,
 )
 
-# Portable packaging entries: local and CI share one spelling
-# (meson compile pack-windows/pack-linux/pack-macos). Artifact file names
-# (including the release -Dversion_suffix=) are decided here, not in CI:
-# CI only uploads what Meson produced. External downloaders (linuxdeploy)
-# and platform tools (iscc/dylibbundler) run inside the scripts.
-version_suffix = get_option('version_suffix')
-pack_windows = custom_target(
-    'pack-windows',
-    input: [desktop_out, metainfo_out, gschema_out],
-    depends: [cargo_bin, resources, soundfont],
-    build_by_default: false,
-    console: true,
-    output: 'prelude@0@-windows-x64.zip'.format(version_suffix),
-    command: [
-        python3,
-        meson.project_source_root() / 'build-aux/pack_windows.py',
-        '--builddir', meson.project_build_root(),
-        '--source-root', meson.project_source_root(),
-        '--stage', meson.project_build_root() / 'stage-win',
-        '--output', meson.project_build_root() / '@OUTPUT@',
-        '--version', version,
-        # Single argument: a separate "--version-suffix -v1.2.0" pair makes
-        # argparse treat the leading dash as a new option and fail with
-        # "expected one argument".
-        '--version-suffix='
-        + version_suffix,
-    ]
-    + (get_option('installer') ? ['--installer'] : []),
-)
-pack_linux = custom_target(
-    'pack-linux',
-    input: [desktop_out, metainfo_out, gschema_out],
-    depends: [cargo_bin, resources, soundfont],
-    build_by_default: false,
-    console: true,
-    output: 'Prelude@0@-linux-x64.AppImage'.format(version_suffix),
-    command: [
-        python3,
-        meson.project_source_root() / 'build-aux/pack_linux.py',
-        '--builddir', meson.project_build_root(),
-        '--source-root', meson.project_source_root(),
-        '--output', meson.project_build_root() / '@OUTPUT@',
-    ]
-    + (get_option('fetch_external') ? ['--fetch-external'] : []),
-)
-pack_macos = custom_target(
-    'pack-macos',
-    input: [desktop_out, metainfo_out, gschema_out],
-    depends: [cargo_bin, resources, soundfont],
-    build_by_default: false,
-    console: true,
-    output: 'Prelude@0@-macos-arm64.dmg'.format(version_suffix),
-    command: [
-        python3,
-        meson.project_source_root() / 'build-aux/pack_macos.py',
-        '--builddir', meson.project_build_root(),
-        '--source-root', meson.project_source_root(),
-        '--output', meson.project_build_root() / '@OUTPUT@',
-        '--version', version,
-    ],
-)
+# Portable packaging entries are defined in packaging/meson.build:
+# meson compile pack-windows/pack-linux/pack-macos. Artifact file names
+# (including the release -Dversion_suffix=) are decided there, not in CI.
 
-# Single post-install path (replaces gnome.post_install, which duplicated
-# the same three refreshes and warned on platforms without the tools, where
-# we never `meson install` anyway).
-meson.add_install_script(
-    'build-aux/meson_post_install.py',
-    prefix,
-)
+# Single install-time cache refresh, on the platform that installs a
+# freedesktop tree. Windows/macOS artifacts are staged by the pack scripts.
+if host_machine.system() == 'linux'
+    gnome.post_install(
+        gtk_update_icon_cache: true,
+        update_desktop_database: true,
+        glib_compile_schemas: true,
+    )
+endif

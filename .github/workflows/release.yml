@@ -27,5 +27,5 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            dist/prelude-*
-            dist/Prelude-*
+            dist/**/prelude-*
+            dist/**/Prelude-*

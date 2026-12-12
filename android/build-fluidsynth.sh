@@ -3,6 +3,9 @@
 #
 # SPDX-License-Identifier: GPL-3.0-only
 #
+# Pixiewood's wrap set has no FluidSynth/Oboe, so build them into the sysroot
+# here. Remove this script once wraps exist upstream.
+#
 # The result is installed into the Pixiewood sysroot:
 #   $PRELUDE_ANDROID_SYSROOT/lib/arm64-v8a/libfluidsynth.so
 #   $PRELUDE_ANDROID_SYSROOT/lib/arm64-v8a/liboboe.so

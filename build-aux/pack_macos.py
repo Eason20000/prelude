@@ -14,17 +14,21 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-
-def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    print(f"pack_macos: {' '.join(cmd)}", flush=True)
-    return subprocess.run(cmd, check=True, **kw)
+from pack_common import (
+    copy_binary,
+    copy_gresource,
+    copy_licenses,
+    copy_schema,
+    copy_soundfont,
+    run,
+    write_sha256,
+)
 
 
 def brew_prefix(formula: str) -> Path:
@@ -50,7 +54,7 @@ def main(argv: list[str]) -> int:
     (app / "Resources" / "share" / "glib-2.0" / "schemas").mkdir(
         parents=True, exist_ok=True)
 
-    shutil.copy(builddir / "src" / "prelude", app / "MacOS" / "prelude-bin")
+    copy_binary(builddir, app / "MacOS" / "prelude-bin")
     shutil.copy(src / "packaging" / "macos" / "Prelude", app / "MacOS" / "prelude")
     (app / "MacOS" / "prelude").chmod(0o755)
     # Info.plist: prefer the configured build-tree file, fall back to source.
@@ -61,26 +65,10 @@ def main(argv: list[str]) -> int:
     shutil.copy(plist_src, app / "Info.plist")
     run(["dylibbundler", "-od", "-b", "-x", str(app / "MacOS" / "prelude-bin"),
          "-d", str(app / "Frameworks"), "-p", "@executable_path/../Frameworks"])
-    shutil.copy(builddir / "src" / "prelude.gresource", app / "Resources" / "prelude.gresource")
-    soundfont = builddir / "data" / "GeneralUser-GS.sf2"
-    if not soundfont.is_file():
-        print("pack_macos: GeneralUser-GS.sf2 missing (build data target first)",
-              file=sys.stderr)
-        return 1
-    soundfont_dir = app / "Resources" / "soundfonts"
-    soundfont_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(soundfont, soundfont_dir / "GeneralUser-GS.sf2")
-    license_dir = app / "Resources" / "licenses"
-    license_dir.mkdir(parents=True, exist_ok=True)
-    for license_file in sorted((src / "data" / "licenses").glob("*.txt")):
-        shutil.copy(license_file, license_dir / license_file.name)
-    schemas = sorted((builddir / "data").glob("*.gschema.xml"))
-    shutil.copy(schemas[0] if schemas else
-                src / "data" / "top.vikasmi.Prelude.gschema.xml",
-                app / "Resources" / "share" / "glib-2.0" / "schemas" / "schema.xml")
-    if schemas:
-        (app / "Resources" / "share" / "glib-2.0" / "schemas" / "schema.xml").rename(
-            app / "Resources" / "share" / "glib-2.0" / "schemas" / schemas[0].name)
+    copy_gresource(builddir, app / "Resources" / "prelude.gresource")
+    copy_soundfont(builddir, app / "Resources" / "soundfonts")
+    copy_licenses(src, app / "Resources" / "licenses")
+    copy_schema(builddir, app / "Resources" / "share" / "glib-2.0" / "schemas")
     run(["glib-compile-schemas",
          str(app / "Resources" / "share" / "glib-2.0" / "schemas")])
     shutil.copytree(src / "data" / "icons" / "hicolor",
@@ -154,9 +142,7 @@ def main(argv: list[str]) -> int:
         link.symlink_to("/Applications")
     run(["hdiutil", "create", "-volname", "Prelude", "-srcfolder",
          str(dmgstage), "-ov", "-format", "UDZO", str(args.output)])
-    digest = hashlib.sha256(args.output.read_bytes()).hexdigest()
-    args.output.with_suffix(args.output.suffix + ".sha256").write_text(
-        f"{digest}  {args.output.name}\n")
+    write_sha256(args.output)
     print(f"pack_macos: OK -> {args.output}")
     return 0
 

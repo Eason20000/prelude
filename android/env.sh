@@ -26,7 +26,8 @@ fi
 # under the caller's `set -e`.
 PERL_GLOB=""
 if [ -d /nix/store ]; then
-    PERL_GLOB="$(ls -d /nix/store/*-perl5.42.3-*/lib/perl5/site_perl 2>/dev/null | tr '\n' ':')"
+    # shellcheck disable=SC2012  # glob intentionally pins the perl version
+PERL_GLOB="$(ls -d /nix/store/*-perl5.42.3-*/lib/perl5/site_perl 2>/dev/null | tr '\n' ':')"
 fi
 if [ -n "$PERL_GLOB" ]; then
     export PERL5LIB="${PERL5LIB:-}:$PERL_GLOB"
@@ -35,7 +36,8 @@ fi
 # GObject-Introspection typelibs (new lib/girepository-1.0 layout).
 GI_GLOB=""
 if [ -d /nix/store ]; then
-    GI_GLOB="$(ls -d /nix/store/*/lib/girepository-1.0 2>/dev/null | tr '\n' ':')"
+    # shellcheck disable=SC2012  # store paths have no whitespace
+GI_GLOB="$(ls -d /nix/store/*/lib/girepository-1.0 2>/dev/null | tr '\n' ':')"
 fi
 if [ -n "$GI_GLOB" ]; then
     export GI_TYPELIB_PATH="${GI_TYPELIB_PATH:-}:$GI_GLOB"

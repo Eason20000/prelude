@@ -47,17 +47,9 @@ have_rev=$(git -C "$PIXIEWOOD_DIR" rev-parse HEAD)
     exit 1
 }
 
-# --- version sync (single source: Cargo.toml) -------------------------------
-# Desktop files are derived by Meson configure_file (nothing to compare);
-# the Android metainfo is consumed by Pixiewood from the source tree, so it
-# is checked here via the shared helper (same gate runs at Meson setup).
-python3 ../build-aux/check_version.py \
-    --manifest ../Cargo.toml \
-    --android-metainfo data/top.vikasmi.Prelude.metainfo.xml
-
-# NOTE (retired touch hack): cargo freshness used to need `touch` because
-# Meson listed no Rust inputs. Both meson.build files now declare narrowed
-# inputs + build_always_stale, so cargo rechecks every build by itself.
+# --- cargo freshness ---------------------------------------------------------
+# Both meson.build files declare narrowed Rust inputs + build_always_stale,
+# so cargo rechecks every build by itself.
 
 # --- sccache launcher for the NDK compilers ---------------------------------
 # Pixiewood wires NDK clang into Meson via prepare/android.cross in its own
@@ -67,7 +59,7 @@ python3 ../build-aux/check_version.py \
 # reconfigure is ever needed on fresh trees. CI provides sccache; local
 # builds without it leave the template alone (install + --reprepare to pick
 # it up later; uninstall reverts via backup).
-python3 ../build-aux/patch_meson_cross.py
+python3 ./patch_meson_cross.py
 
 # --- prepare (first run, forced, or release) ----------------------------------
 # The staged pkg-config path must NOT leak into configure: Meson resolves
@@ -107,29 +99,11 @@ perl "$PIXIEWOOD_DIR/pixiewood" generate
 ./apply-android-patches.sh
 
 # --- pkg-config staging for cargo --------------------------------------------
-# The build tree already contains a full `-uninstalled.pc` set (52 files,
-# plain-name Requires chains, absolute build-tree paths) right after
-# prepare — no `meson install` involved. That matters: install would first
-# rebuild every target including our cargo staticlib, which needs these very
-# files to link: a hard deadlock on fresh machines.
-#
-# The staged copies keep their absolute -I/-L paths, so PKG_CONFIG_SYSROOT_DIR
-# must stay unset (it would prefix-garble them); see env.sh.
-PC_SRC=".pixiewood/bin-aarch64/meson-uninstalled"
-PC_DST="$PRELUDE_ANDROID_SYSROOT/lib/arm64-v8a/pkgconfig"
-[ -d "$PC_SRC" ] || {
-    echo "build-android: $PC_SRC missing; run with --reprepare" >&2
-    exit 1
-}
-mkdir -p "$PC_DST"
-for pc in "$PC_SRC"/*-uninstalled.pc; do
-    base=$(basename "$pc" -uninstalled.pc)
-    cp "$pc" "$PC_DST/$base.pc"
-done
-[ -f "$PC_DST/gtk4.pc" ] || {
-    echo "build-android: staging produced no gtk4.pc" >&2
-    exit 1
-}
+# The build tree contains a full `-uninstalled.pc` set right after prepare; no
+# `meson install` (which would rebuild the cargo staticlib and deadlock on
+# these very files). The staged copies keep their absolute -I/-L paths, so
+# PKG_CONFIG_SYSROOT_DIR must stay unset (see env.sh).
+./stage-pkgconfig.sh
 
 # --- FluidSynth + Oboe runtime (after .pc staging: FluidSynth needs glib) ---
 ./build-fluidsynth.sh

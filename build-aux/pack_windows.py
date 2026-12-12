@@ -15,17 +15,21 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-
-def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    print(f"pack_windows: {' '.join(cmd)}", flush=True)
-    return subprocess.run(cmd, check=True, **kw)
+from pack_common import (
+    copy_binary,
+    copy_gresource,
+    copy_licenses,
+    copy_schema,
+    copy_soundfont,
+    run,
+    write_sha256,
+)
 
 
 def main(argv: list[str]) -> int:
@@ -65,10 +69,8 @@ def main(argv: list[str]) -> int:
     (stage / "share" / "icons").mkdir(parents=True, exist_ok=True)
     (stage / "lib" / "gdk-pixbuf-2.0").mkdir(parents=True, exist_ok=True)
 
-    built_exe = builddir / "src" / "prelude.exe"
-    if not built_exe.is_file():
-        built_exe = builddir / "src" / "prelude"
-    shutil.copy(built_exe, stage / "bin" / "prelude.exe")
+    copy_binary(builddir, stage / "bin" / "prelude.exe",
+                ("prelude.exe", "prelude"))
 
     ldd = shutil.which("ldd")
     if ldd is None:
@@ -100,35 +102,18 @@ def main(argv: list[str]) -> int:
         )
         return 1
 
-    shutil.copy(builddir / "src" / "prelude.gresource",
-                stage / "share" / "prelude" / "prelude.gresource")
-    soundfont = builddir / "data" / "GeneralUser-GS.sf2"
-    if not soundfont.is_file():
-        print("pack_windows: GeneralUser-GS.sf2 missing (build data target first)",
-              file=sys.stderr)
-        return 1
-    soundfont_dir = stage / "share" / "prelude" / "soundfonts"
-    soundfont_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(soundfont, soundfont_dir / "GeneralUser-GS.sf2")
-    license_dir = stage / "share" / "prelude" / "licenses"
-    license_dir.mkdir(parents=True, exist_ok=True)
-    for license_file in sorted((src / "data" / "licenses").glob("*.txt")):
-        shutil.copy(license_file, license_dir / license_file.name)
-    # GSchema: prefer the configured (APP_ID-substituted) file from the
-    # build tree, fall back to the source template for exotic setups.
-    schema_candidates = sorted((builddir / "data").glob("*.gschema.xml"))
-    if schema_candidates:
-        schema_src = schema_candidates[0]
-    else:
-        schema_src = src / "data" / "top.vikasmi.Prelude.gschema.xml"
-    shutil.copy(schema_src,
-                stage / "share" / "glib-2.0" / "schemas" / schema_src.name)
+    copy_gresource(builddir, stage / "share" / "prelude" / "prelude.gresource")
+    copy_soundfont(builddir, stage / "share" / "prelude" / "soundfonts")
+    copy_licenses(src, stage / "share" / "prelude" / "licenses")
+    # GSchema: the build tree has the configured (APP_ID-substituted) file.
+    copy_schema(builddir, stage / "share" / "glib-2.0" / "schemas")
     run(["glib-compile-schemas",
          str(stage / "share" / "glib-2.0" / "schemas")])
     shutil.copytree(src / "data" / "icons" / "hicolor",
                     stage / "share" / "icons" / "hicolor", dirs_exist_ok=True)
 
-    # ICO from the single brand source (branding/ owns the conversion).
+    # ICO from the full-color launcher, rendered by rsvg-convert and packed by
+    # icotool (icoutils).
     svg = src / "data" / "icons" / "hicolor" / "scalable" / "apps" / "top.vikasmi.Prelude.svg"
     pngs = []
     for s in (16, 24, 32, 48, 64, 128, 256):
@@ -136,9 +121,12 @@ def main(argv: list[str]) -> int:
         run(["rsvg-convert", "-w", str(s), "-h", str(s), str(svg),
              "-o", str(png)])
         pngs.append(str(png))
-    run([sys.executable, str(src / "branding" / "generate.py"),
-         "png-to-ico", *pngs, "-o",
-         str((stage / "top.vikasmi.Prelude.ico").resolve())])
+    icotool = shutil.which("icotool")
+    if icotool is None:
+        print("pack_windows: icotool not found (install icoutils)", file=sys.stderr)
+        return 1
+    run([icotool, "-c", "-o",
+         str((stage / "top.vikasmi.Prelude.ico").resolve()), *pngs])
 
     adwaita = msys / "share" / "icons" / "Adwaita"
     if not adwaita.is_dir():
@@ -172,17 +160,15 @@ def main(argv: list[str]) -> int:
             shutil.copy(src / f, stage / f)
 
     # Zip + sha256 (shutil keeps it portable, no pwsh dependency for local).
-    base = str(args.output.with_suffix(""))
-    if base.endswith(".zip"):
-        base = base[: -len(".zip")]
+    base = str(args.output.with_suffix("")).removesuffix(".zip")
     zip_path = shutil.make_archive(base, "zip", root_dir=stage)
-    digest = hashlib.sha256(Path(zip_path).read_bytes()).hexdigest()
-    Path(zip_path + ".sha256").write_text(f"{digest}  {Path(zip_path).name}\n")
+    write_sha256(Path(zip_path))
     print(f"pack_windows: OK -> {zip_path}")
 
     if args.installer:
         iss_in = src / "build-aux" / "prelude_inno.iss.in"
-        iss = Path("prelude_inno.iss")
+        iss = args.output.parent / "prelude_inno.iss"
+        iss.parent.mkdir(parents=True, exist_ok=True)
         text = iss_in.read_text()
         text = text.replace("@VERSION@", args.version or "0.0.0")
         text = text.replace("@VERSION_SUFFIX@", args.version_suffix)
@@ -196,9 +182,7 @@ def main(argv: list[str]) -> int:
             run([iscc, str(iss)])
             setups = sorted((iss.parent / "Output").glob("*.exe"))
             if setups:
-                digest = hashlib.sha256(setups[0].read_bytes()).hexdigest()
-                setups[0].with_suffix(setups[0].suffix + ".sha256").write_text(
-                    f"{digest}  {setups[0].name}\n")
+                write_sha256(setups[0])
                 print(f"pack_windows: installer -> {setups[0]}")
     return 0
 

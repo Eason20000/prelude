@@ -19,6 +19,10 @@
   glib,
   gtk4,
   libadwaita,
+  libxml2,
+  ruff,
+  shellcheck,
+  actionlint,
   alsa-lib,
   fluidsynth,
   fetchurl,
@@ -53,6 +57,10 @@ stdenv.mkDerivation {
     desktop-file-utils
     glib
     gtk4
+    libxml2
+    ruff
+    shellcheck
+    actionlint
     rustPlatform.cargoSetupHook
     cargo
     rustc
@@ -79,8 +87,11 @@ stdenv.mkDerivation {
 
   checkPhase = ''
     runHook preCheck
-    cargo test --offline
-    cargo clippy --profile release --offline -- --deny warnings
+    meson compile -C . cargo-test
+    meson compile -C . cargo-clippy
+    meson compile -C . ruff-check
+    meson compile -C . shellcheck
+    meson compile -C . actionlint
     runHook postCheck
   '';
 

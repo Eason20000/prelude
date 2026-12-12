@@ -19,7 +19,10 @@ Pixiewood format drift fails loudly here instead of compiling uncached.
   (install/uninstall cycle stays safe for local reuse trees).
 - Refuses to guess when the pattern is missing.
 
-Usage (from android/): python3 ../build-aux/patch_meson_cross.py
+Pixiewood currently has no compiler-launcher option; this script is the
+workaround and can be deleted once `prepare` supports one.
+
+Usage (from android/): python3 ./patch_meson_cross.py
 Env: PIXIEWOOD_DIR (same variable build-android.sh requires).
 """
 

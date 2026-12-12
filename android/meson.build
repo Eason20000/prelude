@@ -2,7 +2,7 @@
 # build). Pixiewood drives this project per-arch (bin-aarch64):
 #   pixiewood prepare -s $ANDROID_HOME -t $ANDROID_NDK_HOME pixiewood.xml
 #   pixiewood generate && pixiewood build
-# Cargo (with the Android cross env from android-env.sh) builds the Rust core
+# Cargo (with the Android cross env from env.sh) builds the Rust core
 # as a staticlib embedding the GResource bundle; a tiny C `main` forwards to
 # it and Meson performs the final link as an Android application `.so`.
 project(
@@ -23,8 +23,23 @@ cargo_prog = find_program('cargo')
 py3 = find_program('python3')
 
 # android/ sits at the repo root, so one level up is the repo itself.
-# Keep this in sync with the directory layout (it used to be two).
 repo_root = meson.project_source_root() / '..'
+
+release_date = run_command(
+    py3,
+    repo_root / 'build-aux/release_date.py',
+    check: true,
+).stdout().strip()
+
+metainfo_conf = configuration_data()
+metainfo_conf.set('APP_ID', 'top.vikasmi.Prelude')
+metainfo_conf.set('VERSION', meson.project_version())
+metainfo_conf.set('RELEASE_DATE', release_date)
+metainfo = configure_file(
+    input: repo_root / 'data/top.vikasmi.Prelude.metainfo.xml.in',
+    output: 'app.metainfo.xml',
+    configuration: metainfo_conf,
+)
 
 # GeneralUser GS is installed as ordinary data. Pixiewood copies non-lib
 # install-tree files into APK assets; PreludeActivity materializes the SF2 in
@@ -88,7 +103,6 @@ cargo_version_check = run_command(
     repo_root / 'build-aux/check_version.py',
     '--manifest', repo_root / 'Cargo.toml',
     '--meson-version', meson.project_version(),
-    '--android-metainfo', repo_root / 'android/data/top.vikasmi.Prelude.metainfo.xml',
     check: true,
 )
 android_triple = host_machine.cpu_family() == 'aarch64' ? 'aarch64-linux-android' : 'x86_64-linux-android'

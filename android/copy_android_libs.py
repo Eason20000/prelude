@@ -4,7 +4,11 @@
 Pixiewood installs the app with `meson install --destdir root --tags runtime`
 and symlinks app/src/main/jniLibs to root/lib. Anything placed in the Meson
 libdir by this script is therefore packaged into the APK next to
-libprelude.so. The license files land in the asset tree."""
+libprelude.so. The license files land in the asset tree.
+
+Pixiewood has no manifest field for extra prebuilt libraries yet; this install
+hook is the current way to put them where its jniLibs symlink expects them.
+"""
 
 from __future__ import annotations
 

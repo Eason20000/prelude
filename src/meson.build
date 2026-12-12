@@ -1,10 +1,8 @@
-gnome = import('gnome')
-
 # Bundle the Meson-compiled .ui files (generated into the build root, hence the
-# explicit source_dir) into an installed .gresource bundle. ui/icons holds
-# app-bundled icons (Adwaita symbolic set + launcher glyph copy, all under
-# icons/scalable/<context>/); the bundle is registered as an icon-theme
-# fallback on every platform, and the Android staticlib embeds it.
+# explicit source_dir) into an installed .gresource bundle. ui/icons holds the
+# action icon set; the launcher is aliased from data/icons/. The bundle is
+# registered as an icon-theme fallback on every platform, and the Android
+# staticlib embeds it.
 resources = gnome.compile_resources(
     'prelude',
     'prelude.gresource.xml',
@@ -13,6 +11,7 @@ resources = gnome.compile_resources(
         meson.current_source_dir(),
         meson.project_build_root(),
         meson.project_source_root() / 'ui',
+        meson.project_source_root() / 'data/icons/hicolor/scalable/apps',
     ],
     gresource_bundle: true,
     install: true,

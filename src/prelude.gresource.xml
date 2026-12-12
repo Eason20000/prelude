@@ -17,10 +17,10 @@
     <file preprocess="xml-stripblanks">icons/scalable/places/folder-music-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/status/dialog-warning-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/status/dialog-information-symbolic.svg</file>
-    <!-- Launcher glyph copy for the in-app About dialog (single source:
-         data/icons/..., synced by branding/generate.py). Platforms without
-         a system icon theme (Android, portable trees) would otherwise show
-         a blank icon. -->
-    <file preprocess="xml-stripblanks">icons/scalable/apps/top.vikasmi.Prelude.svg</file>
+    <!-- Full-color launcher glyph for the in-app About dialog, aliased from
+         data/icons/... so the bundle and the installed icon share one file.
+         Platforms without a system icon theme (Android, portable trees)
+         would otherwise show a blank icon. -->
+    <file alias="icons/scalable/apps/top.vikasmi.Prelude.svg" preprocess="xml-stripblanks">top.vikasmi.Prelude.svg</file>
   </gresource>
 </gresources>

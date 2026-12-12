@@ -19,14 +19,14 @@ def main() -> int:
     if epoch:
         try:
             date = datetime.datetime.fromtimestamp(
-                int(epoch), datetime.timezone.utc
+                int(epoch), datetime.UTC
             ).date()
         except (ValueError, OverflowError, OSError) as e:
             print(f"release_date.py: bad SOURCE_DATE_EPOCH: {e}",
                   file=sys.stderr)
             return 1
     else:
-        date = datetime.date.today()
+        date = datetime.datetime.now(datetime.UTC).date()
     print(date.isoformat())
     return 0
 
