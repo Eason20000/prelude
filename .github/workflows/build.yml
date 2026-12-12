@@ -38,8 +38,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: git config --global core.autocrlf input
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: runner.os != 'Windows'
       # sccache: GHA-backed compiler cache shared across branches.
       # No build-file changes needed — the wrapper reaches cargo through
@@ -49,7 +49,7 @@ jobs:
       # msys PATH, and the Enable step runs in pwsh there, not bash).
       # Validated: Linux 72s -> 14s, macOS 96s -> 19s, both 100% hits.
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: Enable sccache (Unix)
         if: runner.os != 'Windows'
         run: |
@@ -78,7 +78,7 @@ jobs:
           echo "PKG_CONFIG_PATH=$(brew --prefix readline)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
       - name: Install system deps (Windows)
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         with:
           msystem: UCRT64
           update: true
@@ -151,7 +151,7 @@ jobs:
         if: runner.os != 'Windows'
         run: sccache --show-stats
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: prelude-${{ matrix.asset }}
           path: |
