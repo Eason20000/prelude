@@ -1,0 +1,32 @@
+name: update-flake
+on:
+  schedule:
+    - cron: "0 3 1 * *" # First day of the month, 03:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: update-flake
+  cancel-in-progress: true
+jobs:
+  update:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - run: nix flake update
+      - run: nix flake check
+      - uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        with:
+          branch: chore/nix-flake-update
+          delete-branch: true
+          title: "chore(nix): update flake inputs"
+          commit-message: "chore(nix): update flake inputs"
+          body: |
+            Automated `nix flake update`.
+
+            `nix flake check` passed; the full `nix build` runs in this PR's CI.
+          add-paths: flake.lock
+          labels: dependencies
