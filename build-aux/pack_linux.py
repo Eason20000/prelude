@@ -17,6 +17,7 @@ import argparse
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -115,6 +116,19 @@ def main(argv: list[str]) -> int:
     env = dict(os.environ)
     env["PATH"] = f"{Path.cwd()}{os.pathsep}{env.get('PATH', '')}"
     env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    # linuxdeploy-plugin-gtk searches /usr/lib*, which does not exist on NixOS.
+    # Ask pkg-config for the real GTK4 library directory instead.
+    if "LD_GTK_LIBRARY_PATH" not in env:
+        pkg_config = shutil.which("pkg-config") or shutil.which("pkgconf")
+        if pkg_config is not None:
+            result = subprocess.run(
+                [pkg_config, "--variable=libdir", "gtk4"],
+                capture_output=True, text=True, check=True,
+            )
+            gtk_libdir = result.stdout.strip()
+            if gtk_libdir:
+                env["LD_GTK_LIBRARY_PATH"] = gtk_libdir
+    env.setdefault("DEPLOY_GTK_VERSION", "4")
     # --desktop-file/--icon-file are what INSTALL the files linuxdeploy then
     # links into the AppDir root; hand-dropping them (done above, still
     # needed for the custom AppRun) is not recognized on its own.
