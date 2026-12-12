@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Desktop store metadata. Display content mirrors
-     android/data/top.vikasmi.Prelude.metainfo.xml (kept minimal for
-     Pixiewood); version/date are substituted by Meson from Cargo.toml,
-     so this file is never hand-versioned. -->
+<!-- Desktop and Android store metadata. The same template is configured by
+     Meson for both; version/date come from Cargo.toml, so this file is never
+     hand-versioned. -->
 <component xmlns="https://specifications.freedesktop.org/metainfo/1.0" type="desktop-application">
   <id>@APP_ID@</id>
   <name>Prelude</name>

@@ -6,7 +6,7 @@
      then: prepare, generate, build. -->
 <app xmlns="https://sp1rit.arpa/pixiewood/" xmlns:xi="http://www.w3.org/2001/XInclude">
   <metainfo vercalc="sem121010">
-    <xi:include href="src://data/top.vikasmi.Prelude.metainfo.xml" parse="xml"/>
+    <xi:include href="build://aarch64/app.metainfo.xml" parse="xml"/>
   </metainfo>
   <style>
     <theme name="adw"/>
@@ -25,10 +25,11 @@
     <libadwaita/>
   </dependencies>
   <build target="prelude">
+    <configure-options>
+      <option>-Dfontconfig:tests=disabled</option>
+    </configure-options>
     <architectures>
-      <!-- arm64 only: real devices. x86_64 (emulator) was dropped — its
-           cargo link never had a matching sysroot, and the emulator flow
-           is gone. One line to bring back. -->
+      <!-- arm64 only: real devices. -->
       <arch>aarch64</arch>
     </architectures>
   </build>
