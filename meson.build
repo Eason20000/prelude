@@ -143,6 +143,7 @@ if get_option('tests')
                 meson.project_source_root() / 'android/stage-pkgconfig.sh',
                 meson.project_source_root() / 'build-aux/check-branding.sh',
                 meson.project_source_root() / 'build-aux/check-metadata.sh',
+                meson.project_source_root() / 'build-aux/check-soundfont.sh',
                 meson.project_source_root() / 'build-aux/dist-vendor.sh',
                 meson.project_source_root() / 'packaging/appimage/AppRun',
                 meson.project_source_root() / 'packaging/macos/Prelude',
@@ -163,6 +164,13 @@ if get_option('tests')
             ],
         )
     endif
+    run_target(
+        'check-soundfont',
+        command: [
+            find_program('sh'),
+            meson.project_source_root() / 'build-aux/check-soundfont.sh',
+        ],
+    )
     run_target(
         'cargo-fmt-check',
         command: [

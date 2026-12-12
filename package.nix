@@ -30,9 +30,9 @@
 
 let
   cargoToml = lib.importTOML (self + "/Cargo.toml");
+  soundfontLock = builtins.fromJSON (builtins.readFile (self + "/build-aux/soundfont.lock"));
   generalUserGs = fetchurl {
-    url = "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2";
-    sha256 = "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe";
+    inherit (soundfontLock) url sha256;
   };
 in
 stdenv.mkDerivation {
@@ -92,6 +92,7 @@ stdenv.mkDerivation {
     meson compile -C . ruff-check
     meson compile -C . shellcheck
     meson compile -C . actionlint
+    meson compile -C . check-soundfont
     runHook postCheck
   '';
 

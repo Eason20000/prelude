@@ -3,13 +3,15 @@
 
 The file is intentionally not committed: it is 32 MB and changes rarely.
 Nix passes PRELUDE_SF2 so its sandbox build stays offline; Flatpak and CI use
-the same script (or a manifest source) with the pinned URL and hash.
+the same script (or a manifest source) with the pinned URL and hash from
+`soundfont.lock`.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -17,14 +19,13 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-GUGS_VERSION = "2.0.3"
-GUGS_COMMIT = "684543d5e5efaef08d02be50dcda8d552478fa60"
-GUGS_URL = (
-    "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/"
-    f"{GUGS_COMMIT}/GeneralUser-GS.sf2"
+LOCK = json.loads(
+    (Path(__file__).resolve().parent / "soundfont.lock").read_text()
 )
-GUGS_SHA256 = "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe"
-GUGS_SIZE = 32319396
+GUGS_VERSION = LOCK["version"]
+GUGS_URL = LOCK["url"]
+GUGS_SHA256 = LOCK["sha256"]
+GUGS_SIZE = LOCK["size"]
 
 
 def digest(path: Path) -> str:

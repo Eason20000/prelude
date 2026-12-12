@@ -64,8 +64,8 @@ the desktop database during `meson install`.
 `flake.nix` exposes the package, dev shell and `treefmt` checks. `package.nix`
 drives the same Meson project with vendored crates (`cargoDeps` +
 `cargoSetupHook`) and a release build. Its `checkPhase` runs the Meson
-run_targets `cargo-test`, `cargo-clippy`, `ruff-check`, `shellcheck` and
-`actionlint`.
+run_targets `cargo-test`, `cargo-clippy`, `ruff-check`, `shellcheck`,
+`actionlint` and `check-soundfont`.
 
 ### Android
 
@@ -115,6 +115,7 @@ meson compile -C builddir cargo-fmt-check
 meson compile -C builddir ruff-check
 meson compile -C builddir shellcheck
 meson compile -C builddir actionlint
+meson compile -C builddir check-soundfont
 meson compile -C builddir check-branding
 meson compile -C builddir check-metadata
 meson compile -C builddir pack-linux
@@ -133,8 +134,8 @@ direct Cargo command used when `Cargo.toml` changes.
   `pack-*`, uploads artifacts. It also supports `workflow_call`.
 - `.github/workflows/nix.yml` — `nix flake check` (flake evaluation + treefmt
   formatting) then `nix build` (which runs `cargo-test`, `cargo-clippy`,
-  `ruff-check`, `shellcheck` and `actionlint` in `checkPhase`). This is the
-  strictest gate.
+  `ruff-check`, `shellcheck`, `actionlint` and `check-soundfont` in
+  `checkPhase`). This is the strictest gate.
 - `.github/workflows/android.yml` — clones Pixiewood at the locked revision,
   installs JDK 17, Rust `aarch64-linux-android`, SDK platform 36, build-tools
   36.0.0 and NDK 27.2.12479018, runs `android/build-android.sh`, and uploads the
@@ -165,6 +166,8 @@ run of the packaged artifacts.
 - Shell: `shellcheck` via `meson compile shellcheck`.
 - Workflows: `actionlint` via `meson compile actionlint`
   (`.github/actionlint.yaml`).
+- SoundFont pin: `build-aux/soundfont.lock`; `check-soundfont` verifies the
+  Flatpak manifest matches it.
 - treefmt/Nix: `nixfmt`, `rustfmt`, `taplo`, `mdformat`, `muon`, `yamlfmt`,
   `xmllint`, `prettier` (CSS only) and `blueprint-compiler format`.
 - Linux CI: `desktop-file-validate` and `appstreamcli validate --no-net`.
@@ -231,8 +234,9 @@ standard tool: linuxdeploy, dylibbundler and Inno Setup do the heavy lifting.
   the artifacts.
 - Dependencies: GTK >= 4.14, libadwaita >= 1.8, FluidSynth >= 2.4 (system),
   Meson >= 1.4 (Android project: >= 1.9).
-- GeneralUser GS 2.0.3 is pinned by URL + SHA256 in `fetch_soundfont.py`,
-  `package.nix` and the Flatpak manifest.
+- GeneralUser GS 2.0.3 is pinned in `build-aux/soundfont.lock`;
+  `fetch_soundfont.py` and `package.nix` read it, and `check-soundfont` verifies
+  the Flatpak manifest.
 - Desktop target: Linux with an audio output; the bundle needs no ALSA
   sequencer, external MIDI output does.
 - Android 15+ requires 16 KB-compatible native code; the build checks it.
