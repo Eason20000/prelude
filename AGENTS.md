@@ -95,10 +95,10 @@ the desktop database during `meson install`.
 ### Nix
 
 `flake.nix` exposes the package, dev shell and `treefmt` checks. `package.nix`
-drives the same Meson project with vendored crates (`cargoDeps` +
-`cargoSetupHook`) and a release build. Its `checkPhase` runs the Meson
-run_targets `cargo-test`, `cargo-clippy`, `ruff-check`, `shellcheck`,
-`actionlint` and `check-soundfont`.
+drives the same Meson project with crates imported from `Cargo.lock` via
+`rustPlatform.importCargoLock`, plus `cargoSetupHook`, and a release build. Its
+`checkPhase` runs the Meson run_targets `cargo-test`, `cargo-clippy`,
+`ruff-check`, `shellcheck`, `actionlint` and `check-soundfont`.
 
 ### Android
 
@@ -175,9 +175,18 @@ direct Cargo command used when `Cargo.toml` changes.
   APK + sha256.
 - `.github/workflows/release.yml` — reuses `build.yml` and `android.yml` and
   uploads their artifacts to the GitHub Release.
+- `.github/workflows/supply-chain.yml` — weekly
+  `cargo deny check advisories licenses sources`; also available through
+  `workflow_dispatch`.
+- `.github/workflows/update-flake.yml` — monthly `nix flake update` +
+  `nix flake check`, then a `flake.lock` pull request; also available through
+  `workflow_dispatch`.
+- `.github/dependabot.yml` — weekly Cargo updates (minor/patch grouped) and
+  monthly GitHub Actions updates.
 
-`build.yml` does not run clippy or tests; `nix.yml` does. There is no CI smoke
-run of the packaged artifacts.
+All third-party actions in the workflows are pinned to commit SHAs. `build.yml`
+does not run clippy or tests; `nix.yml` does. There is no CI smoke run of the
+packaged artifacts.
 
 ## Gates and lints
 
@@ -201,6 +210,9 @@ run of the packaged artifacts.
   (`.github/actionlint.yaml`).
 - SoundFont pin: `build-aux/soundfont.lock`; `check-soundfont` verifies the
   Flatpak manifest matches it.
+- Scheduled supply chain: `cargo deny check advisories licenses sources`
+  (`deny.toml`); dependency updates come from Dependabot and the monthly
+  `flake.lock` PR.
 - treefmt/Nix: `nixfmt`, `rustfmt`, `taplo`, `mdformat`, `muon`, `yamlfmt`,
   `xmllint`, `prettier` (CSS only) and `blueprint-compiler format`.
 - Linux CI: `desktop-file-validate` and `appstreamcli validate --no-net`.
