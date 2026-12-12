@@ -41,11 +41,8 @@ stdenv.mkDerivation {
 
   src = self;
 
-  cargoDeps = rustPlatform.fetchCargoVendor {
-    inherit (cargoToml.package) version;
-    pname = cargoToml.package.name;
-    src = self;
-    hash = "sha256-RnDB4HcxMSAciZrlD8DlLe4yzh4On84cMcDI9dGOVQI=";
+  cargoDeps = rustPlatform.importCargoLock {
+    lockFile = ./Cargo.lock;
   };
 
   nativeBuildInputs = [
