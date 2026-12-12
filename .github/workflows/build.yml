@@ -67,7 +67,7 @@ jobs:
           "CARGO_INCREMENTAL=0" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
       - name: Install system deps (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkgconf meson ninja-build libgtk-4-dev libadwaita-1-dev libfluidsynth-dev blueprint-compiler gobject-introspection libasound2-dev librsvg2-bin librsvg2-dev desktop-file-utils appstream gettext
+        run: sudo apt-get update && sudo apt-get install -y pkgconf meson ninja-build libgtk-4-dev libadwaita-1-dev libfluidsynth-dev blueprint-compiler gobject-introspection libasound2-dev librsvg2-bin librsvg2-dev libxml2-utils desktop-file-utils appstream gettext
       - name: Install system deps (macOS)
         if: runner.os == 'macOS'
         # fluidsynth.pc Requires readline, which Homebrew installs keg-only, so
