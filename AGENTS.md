@@ -5,6 +5,39 @@ describes the repository as it is today: entry points, file layout, build graph,
 CI and the current upstream gaps. It is a map, not a specification; update it
 when the layout or the build changes.
 
+## Engineering principles
+
+The current layout follows a few working principles:
+
+- **Ownership before implementation.** If a standard tool, upstream project or
+  designer owns the decision, use that owner instead of reimplementing it.
+  Examples: `icotool` for ICO, GResource `alias` for the About icon,
+  `gnome.post_install` for install caches, ruff/shellcheck/actionlint for lint.
+- **Minimal project glue.** Code we own is limited to project-specific policy:
+  artifact layout, version gates, 16 KB/APK checks. Android workarounds name the
+  upstream gap and are removed when the upstream feature lands.
+- **Single source only when it is real.** `Cargo.toml` owns the version;
+  `build-aux/soundfont.lock` owns the SoundFont pin. Full-color, symbolic and
+  adaptive launcher assets stay separate design inputs.
+- **Layered build.** Meson orchestrates, Cargo compiles Rust, Pixiewood packages
+  Android, and platform tools assemble the artifacts. CI calls the same Meson
+  targets and `build-android.sh` as local builds.
+- **Standard gates, fail loudly.** Clippy warnings, ruff, shellcheck,
+  actionlint, version drift, hashes, metadata validation and APK alignment are
+  checks, not conventions.
+- **Verification before claims.** Run the local gate (`nix build`,
+  `nix flake check`, relevant Meson target) and read CI logs before calling a
+  change done.
+- **Design decisions stay design.** GNOME HIG symbolic icons and Android
+  adaptive foregrounds are authored assets, not generated from the full-color
+  icon.
+- **Commits are thematic and buildable.** Split by concern when the files allow
+  it; keep interdependent build-file changes in one atomic commit.
+- **Documentation is current state.** This file and the READMEs describe what
+  exists now; resolved entries are removed rather than archived.
+- **Releases are tag-based.** `master` validates CI; a published tag/release is
+  what publishes artifacts. History moves forward without force-pushing master.
+
 ## Runtime entry points
 
 - Desktop: `src/main.rs` calls `prelude::run()` in `src/lib.rs`.
