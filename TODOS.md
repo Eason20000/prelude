@@ -5,14 +5,14 @@ Prior decisions: **malformed MIDI will be handled uniformly by a future
 state-machine parser rewrite**, **seek while paused stays blank until playback
 resumes**, **backward page turns cut directly**, **Stop clears the canvas**, and
 **growth rate remains tied to note length**. `README.md` intentionally contains
-no roadmap; `AGENTS.md` is the authoritative source of constraints, while this
-file is the detailed checklist.
+no roadmap; `AGENTS.md` describes the current state, while this file is the
+detailed checklist.
 
 Convention: each entry provides full context, defect location, expected
-behavior, and rationale. Priority levels reuse the previously reviewed scale
-(mainly P2/P3; deferred items are not ranked as P0 to avoid misleading
-severity). `file:line` references are based on the `fa0bcce` snapshot and may
-drift by about one line with subsequent edits.
+behavior, and rationale. Priority levels use the review scale (mainly P2/P3;
+deferred items are not ranked as P0 to avoid misleading severity). `file:line`
+references are based on the `fa0bcce` snapshot and may drift by about one line
+with subsequent edits.
 
 ---
 
@@ -254,23 +254,7 @@ for subsequent research.
 - **Rationale**: Classic naive-player debt; a fix requires a state snapshot and
   is best handled in the state machine; P3; deferred to subsequent research.
 
-### C2. `view_root` Insertion Order by Convention — `src/application.rs:141-149, ui/window.blp:123` — **Fixed**
-
-- **Context**: Previously `prepend(page)` + `insert_child_after(density, page)`
-  yielded `[page, density, Clamp]`; `view_root` had no placeholder in `.blp` and
-  `vexpand` was set only in code.
-- **Location**: Invisible in the Blueprint editor; layout depended on code
-  convention.
-- **Expected**: Fixed in `ui/window.blp:123-153` by adding
-  `Label label_name[xalign 0.0 ellipsize end title-1 top]` +
-  `Box page/density_placeholder[vexpand true/false]` as parent containers;
-  `src/application.rs:150-156` now uses `placeholder.append(child)`, making
-  order declarative `[label, page_ph→page, density_ph→density, Clamp]` without
-  `remove`/`prepend`. This entry is retained to record the decision; `AGENTS.md`
-  has been synchronized.
-- **Rationale**: P3 maintainability; closed.
-
-### C3. `GFile.path().unwrap_or_default()` Obscures Cause — `src/application.rs:206-210,386-390`
+### C2. `GFile.path().unwrap_or_default()` Obscures Cause — `src/application.rs:206-210,386-390`
 
 - **Context**: Non-local files are coerced to `""`; `load_file:67` already
   reports an `error-view` for empty paths, but the call site still uses
@@ -280,45 +264,7 @@ for subsequent research.
   otherwise report the non-local cause directly.
 - **Rationale**: Single-line guard; P3.
 
-### C4. Port Selection Triggers `RefCell` Panic (Found in Review, Latent in HEAD) — `src/application.rs:288-304,563-576` / `src/application.rs:46-58` / `src/application.rs:310-322`
-
-- **Context**: The `selected` property of `port_row`/`port_dropdown` is bound
-  via `StringList`; `splice` in `populate_ports()` or `set_selected()` in
-  `select_port()` synchronously emits `selected_notify`, while the call sites in
-  `port_action` and the initial `Refresh ports` block invoke `select_port` while
-  an immutable `engine.borrow()` is still live.
-- **Location**: `src/application.rs:290-292` / `src/application.rs:564` does
-  `let current = engine.borrow(); select_port(&port_row, &ports, current.port_name());`
-  where `current: Ref` lives into `select_port:46` `row.set_selected()`, and the
-  synchronous callback `port_row.connect_selected_notify:310` calls
-  `engine.borrow_mut().open_port()`, causing an `already borrowed` panic. The
-  same shape existed for `DropDown` at `HEAD:278-279`; the `ComboRow` migration
-  merely reproduces it.
-- **Expected**: Separate the borrow from `set_selected`:
-  `let cur = engine.borrow().port_name().map(|s| s.to_string());` drop before
-  `select_port(&port_row, &ports, cur.as_deref())`; or split `populate_ports`
-  splicing and selection into two phases.
-- **Rationale**: `RefCell` panic is high severity, though it triggers only when
-  `current` is `Some` and differs from the current `selected`. Synchronous
-  emission makes it non-deterministic and it has been reported by sanity checks;
-  P1; deferred to subsequent research.
-
-### C5. Refresh Ports Always Resets to `0` (Found in Review, Already in HEAD) — `src/application.rs:323-340`
-
-- **Context**: The `port-settings` dialog preserves the current port via
-  `select_port` on open; the `btn_port_refresh` callback at
-  `src/application.rs:325` directly calls `port_row.set_selected(0)`.
-- **Location**: `src/application.rs:330` forces a switch to the first device and
-  calls `open_port` on every refresh, ignoring `engine.port_name()` and
-  contradicting the preservation semantics on dialog open; same at `HEAD:293`.
-- **Expected**: After refresh, also do
-  `let cur = engine.borrow().port_name()...; select_port(&port_row, &ports, cur)`;
-  if a reset is intentional, annotate explicitly as "refresh means reset to
-  first port".
-- **Rationale**: Medium severity; the user-selected port is silently switched on
-  refresh; P2; deferred to subsequent research.
-
-### C6. `MidiDensityView` `vexpand` Ownership Confusion (Found in Review, Partially Introduced Here) — `src/midi_view.rs:113` / `src/application.rs:150-156` / `ui/window.blp:142,147`
+### C3. `MidiDensityView` `vexpand` Ownership Confusion (Found in Review, Partially Introduced Here) — `src/midi_view.rs:113` / `src/application.rs:150-156` / `ui/window.blp:142,147`
 
 - **Context**: `MidiDensityView::new:113` sets `set_vexpand(true)`; after
   splitting `view_root` into parent
@@ -349,15 +295,7 @@ for subsequent research.
 - **Expected**: Keep the constants and add a "logical pixels" comment.
 - **Rationale**: P3.
 
-### D2. Dead CSS — `ui/style.css:11-16` — **Fixed**
-
-- **Context**: `.midi-icon` was not referenced by any `.blp`/`.rs`;
-  `.midi-density-view`/`.page-turn-view` now both have a corresponding
-  `add_css_class`.
-- **Resolution**: rule removed during branding governance; no visual change.
-- **Rationale**: P3.
-
-### D3. Asymmetric Margins and Spacing — `ui/window.blp:123-130,184`
+### D2. Asymmetric Margins and Spacing — `ui/window.blp:123-130,184`
 
 - **Context**: `view_root` has 24 px margins on all sides + `spacing:12`; the
   full-bleed visualization is inset; `controls_box` has an extra
@@ -367,7 +305,7 @@ for subsequent research.
   intentional.
 - **Rationale**: P3 pure visual tuning.
 
-### D4. Short-Window Overflow Risk — `ui/window.blp:132-134`
+### D3. Short-Window Overflow Risk — `ui/window.blp:132-134`
 
 - **Context**: `view_root` vertical stack
   `page(200)+density(96)+controls(~200)+48 margins` just fits the default height
@@ -535,3 +473,214 @@ deferred polish.
 - **Expected**: Run the Android checklist in the release notes on real hardware;
   add audio-focus handling if needed.
 - **Rationale**: Unverified platform behavior can regress silently.
+
+---
+
+## H. Independent Review — 2026-12-12
+
+Source-only review at `858fec6`. No runtime profiling or device testing was
+done. Severity comes from the code paths, not from measured failure rates.
+Entries that duplicate A–G are cross-referenced, not restated. The list is not
+ordered by implementation cost.
+
+### H1. Zero tempo makes the measure loop allocate without bound — `src/engine.rs:723-735`
+
+- **Context**: `end_time` is clamped with `.max(current_time)` and the loop
+  exits only when `current_time > total_length + 5.0`. With
+  `us_per_quarter == 0`, time never advances. Each pass appends one measure, so
+  the loop never exits and the vector grows until memory runs out.
+- **Location**: `src/engine.rs:723` (clamp), `:726` (push), `:735` (exit). This
+  is A1, but A1 describes a hang and does not mention memory growth.
+- **Expected**: Reject `us_per_quarter == 0`; cap the measure count; check
+  cancellation more often than every 4096 measures.
+- **Rationale**: A small malformed file can spin a worker thread and exhaust
+  memory. The loader thread keeps the UI alive, so the failure is quiet until
+  the process is killed.
+
+### H2. A failed synth leaves `has_output()` true and playback silent — `src/engine.rs:496-537,562-568` / `src/application.rs:853,885-895`
+
+- **Context**: The `SynthEvent::Error` branch sets `synth_ready` to false but
+  keeps `self.synth = Some(...)`. `has_output()` checks only `synth.is_some()`.
+  `send_event` then drops every event because the worker is not ready. The tick
+  loop also starts the synth once, guarded by `synth_attempted`.
+- **Location**: `src/engine.rs:496-537` and `:562-568`; `src/application.rs:853`
+  and `:885-895`.
+- **Expected**: Clear the handle or add an explicit failed state; make
+  `has_output()` false; retry with backoff; show a persistent status instead of
+  a transient toast.
+- **Rationale**: The transport advances while no audio leaves the app. There is
+  no automatic retry. Without a second port to switch through, a restart is the
+  only recovery.
+
+### H3. A failed or removed port desyncs the UI from the real output — `src/application.rs:78-90,451-486,573-576,616-636`
+
+- **Context**: `open_port` drops both the synth and the old port before it
+  attempts the new connection. If the attempt fails, no output remains. In the
+  other direction, `select_output` falls back to row 0 when the current port is
+  gone, but the `updating` guard suppresses `selected_notify`, so the engine
+  keeps the dead port.
+- **Expected**: Open the new port first and swap only on success; roll back on
+  failure; when falling back to row 0, call `open_synth` so the engine matches
+  the row.
+- **Rationale**: The dialog can show "GeneralUser GS" while events go to a
+  removed device, or show a port that was never opened. Refresh and device
+  unplug reproduce it.
+
+### H4. External MIDI state survives file changes and seeks — `src/engine.rs:281-307,579-598`
+
+- **Context**: `all_notes_off` sends only CC 123 and CC 120. `reset_output`
+  resets the built-in synth only. Pitch bend, program, bank, volume, pan and
+  effect state stay on external devices. `seek` also has no channel snapshot
+  (C1, G2).
+- **Expected**: Send CC 121, centre pitch bend, and reset program/bank (or a
+  GM/GS reset) when the output target changes or a file starts. Replay the
+  channel snapshot on seek.
+- **Rationale**: A previous file can leave the next one transposed, quiet, or on
+  the wrong instrument. The symptom is hard to attribute.
+
+### H5. Desktop "Open with Prelude" does not pass the file — `data/top.vikasmi.Prelude.desktop.in:4,12` / `src/main.rs`
+
+- **Context**: The desktop entry declares `MimeType=audio/midi;audio/x-midi;`
+  but `Exec=prelude` has no `%f` or `%U`. The app has no `open` handler and
+  `main` ignores its arguments.
+- **Expected**: Use `Exec=prelude %f`, set `handles_open`, connect `open`, or
+  parse the first argument as a file path.
+- **Rationale**: Double-click and "Open with" launch an empty window. The MIME
+  declaration promises behaviour the app does not implement.
+
+### H6. Input has no size limit and non-UTF-8 paths fail — `src/engine.rs:141` / `src/application.rs:109-131,169-198`
+
+- **Context**: Local files go through `std::fs::read`, with no size check.
+  Android SAF content accumulates in a `Vec` with no cap. Paths are converted
+  with `to_string_lossy()` before `fs::read`, so a non-UTF-8 name becomes a
+  replacement-character path.
+- **Expected**: Keep `PathBuf` end to end; cap file size and event count before
+  parsing; reject early with a clear error.
+- **Rationale**: Large or hostile files can exhaust memory. Valid Linux files
+  with non-UTF-8 names fail as "not found".
+
+### H7. Idle resource use and 20 ms event quantisation — `src/application.rs:25,856-997,885` / `src/page_view.rs:296-305`
+
+- **Context**: The 50 Hz timeout never stops, the page view ticks every frame
+  while visible, and the synth loads the SoundFont on the first tick and then
+  renders silence through the audio driver (G5). Events are delivered only on
+  the 20 ms tick.
+- **Expected**: Stop or slow the loop when stopped/idle; use an event-driven
+  transport; open the synth lazily or suspend it on idle. If accurate timing
+  matters, use a shorter interval or a lookahead scheduler.
+- **Rationale**: An open, idle window keeps waking the CPU and the audio device.
+  The tick also sets a hard 20 ms ceiling on event timing.
+
+### H8. Dragging the density strip floods the MIDI port — `src/application.rs:462-471` / `src/engine.rs:281-300`
+
+- **Context**: Every drag update calls `seek`, and every `seek` calls
+  `all_notes_off`. On an external port that is 16 channels × 2 CC messages × 3
+  bytes = 96 bytes per motion event. At 60 Hz this is about 5.8 kB/s, above the
+  31250 baud DIN MIDI limit (about 3.1 kB/s at 10 bits per byte).
+- **Expected**: Move only the preview during the gesture, send one `seek` and
+  one `all_notes_off` on release, and throttle intermediate updates. The seek
+  scale already uses this rule.
+- **Rationale**: The port lags, note-offs churn, and the device backlog grows
+  even though the user only moved the pointer.
+
+### H9. Reaching EOF does not silence the outputs — `src/engine.rs:308-341`
+
+- **Context**: `tick` sets the state to `Stopped` at the end of the event list
+  and never calls `all_notes_off`. A file that ends with a NoteOn (a truncated
+  file is the common case) leaves the note ringing.
+- **Expected**: Send `all_notes_off` on the transition to EOF, as `pause` and
+  `stop` already do.
+- **Rationale**: An unattended app can sustain a note indefinitely.
+
+### H10. Paging and overview geometry are hard-coded — `src/page_view.rs:25` / `src/midi_view.rs:11-13,64-77,207-209`
+
+- **Context**: `MEASURES_PER_PAGE` is 1, so the view flips once per measure
+  (about 2 s at 120 BPM 4/4, under 1 s for fast pieces). The density strip is
+  300 bins × 4 px = 1200 px of virtual content; a 480 px window (about 432 px of
+  content) shows roughly 36% of it. The drag mapping uses the 1200 px total, not
+  the widget width.
+- **Expected**: Choose measures per page from available width; fit the density
+  strip to the widget or add zoom; make the scrub distance match what the user
+  sees.
+- **Rationale**: The score view is always mid-flip on fast music, and the strip
+  cannot show the whole file or reach a position in one screen-width drag.
+
+### H11. The installed GSettings schema is dead — `data/top.vikasmi.Prelude.gschema.xml.in` / `ui/window.blp:5-6`
+
+- **Context**: The schema declares `window-width` 800, `window-height` 600 and
+  `window-maximized`, but no code uses `gio::Settings`. The window uses 480 ×
+  640 from the Blueprint file. Output port, volume and position are also not
+  persisted.
+- **Expected**: Either wire the schema to real state or remove it, and make the
+  Blueprint default and the schema default agree.
+- **Rationale**: Two conflicting defaults and an unused schema mislead readers.
+  Users lose the window size and output choice on every launch.
+
+### H12. There are no tests, fixtures, fuzzing, or runtime smoke — `package.nix:80-84`
+
+- **Context**: The repository has zero `#[test]` functions. `cargo test` in the
+  Nix check phase passes without running a case. CI compiles and packages, but
+  never launches the app. The planned parser state-machine rewrite has no
+  oracle.
+- **Expected**: Add small SMF fixtures (format 0/1/2, zero tempo, same-tick
+  events, legato, Escape continuation, empty file) and assert on the event
+  stream, measure map and note intervals. Add a fuzz target and a launch smoke
+  test. This needs an explicit decision against the current "no tests" rule.
+- **Rationale**: Every correctness claim in A–C is currently checked by ear
+  only. Regressions are invisible until a user reports them.
+
+### H13. Accessibility and motion preferences are unimplemented — `src/page_view.rs:218` / `src/midi_view.rs:107`
+
+- **Context**: Both custom widgets implement the `GtkAccessible` interface but
+  expose no role, name or value. The score and the strip are invisible to a
+  screen reader. The strip has no keyboard focus or accessible action. Springs
+  ignore `gtk-enable-animations`. Note colours are derived from the accent with
+  unchecked contrast. Icon-only buttons rely on tooltips.
+- **Expected**: Set an accessible role, name and value; announce the position;
+  respect the reduced-motion setting; provide a keyboard scrub path; verify
+  contrast in light, dark and high-contrast themes; give buttons accessible
+  names.
+- **Rationale**: Screen-reader, keyboard-only, low-vision and motion-sensitive
+  users cannot use the core view.
+
+### H14. Distribution is incomplete despite three package formats — `flatpak/top.vikasmi.Prelude.yml:70,74` / `.github/workflows/build.yml:29-34` / `flake.nix:12`
+
+- **Context**: The Flatpak manifest references `cargo-sources.json` and
+  `cargo/config`, and neither is committed. macOS is unsigned and not notarised;
+  the Windows installer has no signing step. The CI matrix covers only
+  `windows-x64`, `linux-x64` and `macos-arm64`; Nix declares only
+  `x86_64-linux`. Android releases use a throwaway debug key (F4). AppStream
+  metadata has no screenshots.
+- **Expected**: Commit the generated Cargo sources or ship the `meson dist`
+  archive; add signing/notarisation; decide on arm64 and Intel macOS coverage;
+  use a real Android release key; add screenshots.
+- **Rationale**: Users on the advertised platforms cannot install, update or
+  trust the artifacts. The Flatpak path does not build from the repository as
+  committed.
+
+### H15. Documentation and i18n scaffolding have drifted — `TODOS.md` / `po/LINGUAS` / `src/*.rs`
+
+- **Context**: Line references throughout this file are anchored at `fa0bcce`.
+  `po/LINGUAS` and `po/POTFILES.in` are empty and no gettext dependency exists,
+  so the i18n "skeleton" extracts no strings. The Rust sources carry no SPDX
+  headers.
+- **Expected**: Re-anchor references when the parser work lands; wire gettext or
+  remove the claim; add SPDX identifiers.
+- **Rationale**: Readers cannot tell which entries are still live. The i18n
+  claim suggests a capability that is not present.
+
+### H16. Product scope gaps (confirm, do not assume defects)
+
+- **Context**: The app has no volume/mute, loop, tempo, transpose, track list,
+  playlist, recent files or session restore. The info sheet shows only the file
+  name and length. Seek while paused leaves the canvas blank by design.
+- **Expected**: Record which of these are deliberate scope decisions and which
+  are planned. The blank paused-seek canvas in particular reads as a bug to a
+  new user.
+- **Rationale**: Without a decision record, absence is indistinguishable from an
+  oversight, and the "minimal player" scope keeps getting re-litigated.
+
+**Suggested first pass**: H1–H3 (failure containment), then H6 and H9
+(input/output correctness), then H5 and H8 (desktop entry and MIDI bandwidth),
+then H12 (test oracle, before the parser rewrite), then H7, H10, H11 (resource
+and layout), then H13–H15 (accessibility, distribution, docs).
