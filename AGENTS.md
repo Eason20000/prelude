@@ -184,9 +184,11 @@ direct Cargo command used when `Cargo.toml` changes.
 - `.github/dependabot.yml` — weekly Cargo updates (minor/patch grouped) and
   monthly GitHub Actions updates.
 
-All third-party actions in the workflows are pinned to commit SHAs. `build.yml`
-does not run clippy or tests; `nix.yml` does. There is no CI smoke run of the
-packaged artifacts.
+All third-party actions in the workflows are pinned to commit SHAs. `build.yml`,
+`nix.yml` and `android.yml` run on pull requests and on pushes to `master` only,
+so dependency and feature branches do not run twice. `build.yml` does not run
+clippy or tests; `nix.yml` does. There is no CI smoke run of the packaged
+artifacts.
 
 ## Gates and lints
 

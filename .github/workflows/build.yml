@@ -13,6 +13,7 @@ name: build
 # there is no shared matrix-wide default.
 on:
   push:
+    branches: [master]
   pull_request:
   workflow_call:
     inputs:

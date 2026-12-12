@@ -7,6 +7,7 @@ name: android
 # plain (non-steam-run) NDK wrapper scripts, and artifact packaging.
 on:
   push:
+    branches: [master]
   pull_request:
   workflow_call:
     inputs:

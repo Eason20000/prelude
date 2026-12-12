@@ -5,6 +5,7 @@ name: nix
 # verifies, it just never pushes.
 on:
   push:
+    branches: [master]
   pull_request:
   release:
     types: [published]
