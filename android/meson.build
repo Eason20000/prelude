@@ -83,6 +83,7 @@ gres = custom_target(
         glib_compile_resources,
         '--sourcedir', meson.project_build_root(),
         '--sourcedir', repo_root / 'ui',
+        '--sourcedir', repo_root / 'data/icons/hicolor/scalable/apps',
         '--target', '@OUTPUT@',
         '@INPUT@',
     ],
