@@ -11,7 +11,7 @@ AppId=top.vikasmi.Prelude
 AppName=Prelude
 AppVersion={#AppVersion}
 DefaultDirName={autopf}\Prelude
-OutputBaseFilename=prelude-{#AppVersion}@VERSION_SUFFIX@-windows-x64-setup
+OutputBaseFilename=prelude@VERSION_SUFFIX@-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 
