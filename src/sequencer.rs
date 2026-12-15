@@ -13,7 +13,7 @@
 //! (see the plan): FluidSynth hands events to its render thread over a lockfree
 //! ring buffer, so making dispatch precise here is the whole fix.
 
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -52,7 +52,7 @@ fn u8_to_state(value: u8) -> State {
 }
 
 /// Monotonic reference point shared by the sequencer and the UI thread so an
-/// `Instant` anchor can travel as a `u64` nanosecond count that fits in an
+/// `Instant` anchor can travel as a signed nanosecond count that fits in an
 /// atomic. Initialised exactly once; `Instant` is `Copy + Sync`, and both sides
 /// measure against the same point, so the arithmetic is consistent.
 fn epoch() -> &'static Instant {
@@ -69,10 +69,12 @@ fn epoch() -> &'static Instant {
 pub(crate) struct TransportState {
     /// [`State`] discriminant (see [`state_to_u8`]).
     state: AtomicU8,
-    /// While Playing: the playback anchor as nanoseconds since [`epoch`], so
-    /// the reader can derive a fresh elapsed time without polling the
-    /// sequencer. Ignored in every other state.
-    anchor_nanos: AtomicU64,
+    /// While Playing: the playback anchor as nanoseconds relative to
+    /// [`epoch`], so the reader can derive a fresh elapsed time without
+    /// polling the sequencer. Signed: an anchor legitimately precedes the
+    /// epoch whenever the song position exceeds the app's uptime (the anchor
+    /// is `now - position`). Ignored in every other state.
+    anchor_nanos: AtomicI64,
     /// While Stopped/Paused: the frozen position as `f64` bits. Ignored while
     /// Playing.
     parked_elapsed: AtomicU64,
@@ -82,14 +84,22 @@ impl TransportState {
     fn new() -> Self {
         Self {
             state: AtomicU8::new(STATE_STOPPED),
-            anchor_nanos: AtomicU64::new(0),
+            anchor_nanos: AtomicI64::new(0),
             parked_elapsed: AtomicU64::new(0.0_f64.to_bits()),
         }
     }
 
     /// Publish the Playing anchor. Call before flipping `state` to Playing.
     fn publish_playing(&self, start: Instant) {
-        let nanos = start.saturating_duration_since(*epoch()).as_nanos() as u64;
+        // Keep the sign: clamping a pre-epoch anchor to zero would make the
+        // reader report the app uptime as the playback position (the slider
+        // snapped back whenever the song position exceeded the app's uptime).
+        let epoch = *epoch();
+        let nanos = if start >= epoch {
+            start.saturating_duration_since(epoch).as_nanos() as i64
+        } else {
+            -(epoch.saturating_duration_since(start).as_nanos() as i64)
+        };
         self.anchor_nanos.store(nanos, Ordering::Release);
     }
 
@@ -117,9 +127,9 @@ impl TransportState {
         if self.read_state() == State::Playing {
             let now = Instant::now()
                 .saturating_duration_since(*epoch())
-                .as_nanos() as u64;
+                .as_nanos() as i64;
             let elapsed = now.saturating_sub(self.anchor_nanos.load(Ordering::Acquire));
-            Duration::from_nanos(elapsed)
+            Duration::from_nanos(elapsed.max(0) as u64)
                 .as_secs_f64()
                 .clamp(0.0, total)
         } else {
