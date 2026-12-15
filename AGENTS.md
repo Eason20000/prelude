@@ -53,9 +53,13 @@ The current layout follows a few working principles:
 ## Source map
 
 - `src/` — the Rust application. `application.rs` owns GTK wiring and the 20 ms
-  loop; `engine.rs` parses MIDI and drives transport; `synth.rs` owns FluidSynth
-  on a worker thread; `midi_view.rs` and `page_view.rs` are custom `GtkWidget`s;
-  `config.rs` reads build metadata.
+  UI loop (reads transport state, never dispatches MIDI); `engine.rs` is the
+  main-thread controller (parses MIDI, holds the view data and the synth worker
+  lifecycle, sends transport commands); `sequencer.rs` is a dedicated dispatch
+  thread that owns the event stream and transport state machine and sleeps until
+  each event's deadline; `synth.rs` owns FluidSynth on a worker thread;
+  `midi_view.rs` and `page_view.rs` are custom `GtkWidget`s; `config.rs` reads
+  build metadata.
 - `ui/` — Blueprint templates, CSS and GResource-bundled action icons.
 - `data/` — installed metadata (`*.in`), hicolor icons and license texts.
 - `branding/` — notes on the three independent launcher assets.

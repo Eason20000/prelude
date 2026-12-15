@@ -1,13 +1,14 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use midir::{MidiOutput, MidiOutputConnection};
+use midir::MidiOutput;
 use midly::{MetaMessage, MidiMessage, Timing, TrackEventKind};
 
 use crate::config;
 use crate::platform;
-use crate::synth::{self, SynthCommand, SynthEvent, SynthHandle};
+use crate::sequencer::{self, OutputSpec, SequencerCommand, SequencerHandle, TransportState};
+use crate::synth::{self, SynthEvent};
 
 const MIDI_CLIENT_NAME: &str = "prelude";
 pub(crate) const INTERNAL_OUTPUT_NAME: &str = "GeneralUser GS";
@@ -52,7 +53,9 @@ pub(crate) struct NoteData {
 }
 
 /// A fully parsed song. Built off the GTK main thread by [`MidiEngine::parse_file`]
-/// (all fields are `Send`) and swapped into the engine on completion.
+/// (all fields are `Send`). [`MidiEngine::apply_loaded`] hands `events` to the
+/// sequencer thread (as an `Arc`) and keeps the view data (measures/notes) plus
+/// the length/name on the main thread.
 pub(crate) struct LoadedSong {
     pub events: Vec<(f64, MidiEvent)>,
     pub total_length: f64,
@@ -83,44 +86,60 @@ struct ParsedSmf {
     timing: SmfTiming,
 }
 
+/// Which output is active, for the UI (port dialog selection, auto-open). The
+/// sequencer thread holds the real output; this mirror is updated when a switch
+/// is requested and reconciled when an async port open reports back.
+enum OutputKind {
+    None,
+    Synth,
+    Port(String),
+}
+
+/// Main-thread controller. Owns the song data the views need (measures/notes/
+/// length/name) and the synth worker's event receiver; the event stream, the
+/// transport state machine and the active output live on the sequencer thread
+/// (see the `sequencer` module). Transport commands go out over a channel;
+/// transport state comes back as lock-free atomics, so the GTK tick loop never
+/// dispatches MIDI itself.
 pub(crate) struct MidiEngine {
-    events: Vec<(f64, MidiEvent)>,
-    next_idx: usize,
-    port: Option<MidiOutputConnection>,
-    port_name: Option<String>,
-    synth: Option<SynthHandle>,
-    synth_events: Option<Receiver<SynthEvent>>,
-    synth_ready: bool,
-    pending_play: bool,
-    start: Option<Instant>,
-    state: State,
-    paused_since: Option<Instant>,
-    elapsed: f64,
+    // Song data for the views (main thread only).
     total_length: f64,
     file_name: String,
     measures: Vec<Measure>,
     notes: Vec<NoteData>,
+
+    // Sequencer control.
+    sequencer: SequencerHandle,
+    transport: Arc<TransportState>,
+
+    // Result of an async output switch (external MIDI ports are opened on the
+    // sequencer thread, so a failure arrives here for a toast).
+    output_result: Option<(String, Receiver<Result<(), String>>)>,
+
+    // Built-in synth lifecycle (the main thread polls its worker).
+    synth_events: Option<Receiver<SynthEvent>>,
+    synth_ready: bool,
+    pending_play: bool,
+
+    // Active-output mirror for the UI.
+    output: OutputKind,
 }
 
 impl MidiEngine {
     pub(crate) fn new() -> Self {
+        let (sequencer, transport) = sequencer::spawn();
         Self {
-            events: Vec::new(),
-            next_idx: 0,
-            port: None,
-            port_name: None,
-            synth: None,
-            synth_events: None,
-            synth_ready: false,
-            pending_play: false,
-            start: None,
-            state: State::Stopped,
-            paused_since: None,
-            elapsed: 0.0,
             total_length: 0.0,
             file_name: String::new(),
             measures: Vec::new(),
             notes: Vec::new(),
+            sequencer,
+            transport,
+            output_result: None,
+            synth_events: None,
+            synth_ready: false,
+            pending_play: false,
+            output: OutputKind::None,
         }
     }
 
@@ -196,157 +215,66 @@ impl MidiEngine {
         })
     }
 
-    /// Swap a background-parsed song in. Resets the transport to Stopped;
-    /// the caller decides whether to `play()` immediately.
+    /// Swap a background-parsed song in. Hands the event stream to the
+    /// sequencer (resetting its transport to Stopped) and keeps the view data
+    /// locally; the caller decides whether to `play()` immediately.
     pub(crate) fn apply_loaded(&mut self, song: LoadedSong) {
-        self.events = song.events;
-        self.total_length = song.total_length;
+        let total_length = song.total_length;
         self.measures = song.measures;
         self.notes = song.notes;
         self.file_name = song.file_name;
-        self.next_idx = 0;
-        self.elapsed = 0.0;
-        self.start = None;
-        self.paused_since = None;
+        self.total_length = total_length;
         self.pending_play = false;
-        self.state = State::Stopped;
-        self.reset_output();
+        self.sequencer.send(SequencerCommand::Load {
+            events: Arc::new(song.events),
+            total_length,
+        });
     }
 
+    /// Request playback. The sequencer owns the anchor/rewind logic; the only
+    /// gate here is the built-in synth's asynchronous SoundFont load: defer
+    /// until it reports ready instead of dropping a burst of events into an
+    /// uninitialized synth.
     pub(crate) fn play(&mut self) {
-        if self.events.is_empty() || self.state == State::Playing {
-            return;
-        }
-
-        // The built-in engine loads its SoundFont off the UI thread. Defer
-        // playback until it reports ready instead of dropping the burst of
-        // events that would otherwise hit an uninitialized synth.
-        if self.synth.is_some() && !self.synth_ready {
+        if matches!(self.output, OutputKind::Synth) && !self.synth_ready {
             self.pending_play = true;
             return;
         }
-
-        // Rewind when starting from the end of the file: without this,
-        // pressing play at EOF would anchor start = now - total and hit EOF
-        // again on the next tick, appearing completely unresponsive.
-        if self.total_length > 0.0 && self.elapsed >= self.total_length {
-            self.elapsed = 0.0;
-            self.next_idx = 0;
-        }
-
-        // Anchor playback on the current elapsed — independent of how long we
-        // were paused or whether we sought while paused.
-        self.start = Some(Instant::now() - Duration::from_secs_f64(self.elapsed));
-        self.paused_since = None;
-        self.state = State::Playing;
+        self.pending_play = false;
+        self.sequencer.send(SequencerCommand::Play);
     }
 
     pub(crate) fn pause(&mut self) {
-        if self.state != State::Playing {
-            return;
-        }
-        self.all_notes_off();
-        // Snap elapsed to frame precision instead of freezing it at the last
-        // 20 ms tick value (up to one tick of drift). Advance next_idx past
-        // the skipped span so resume doesn't burst-play the unheard events.
-        if let Some(start) = self.start {
-            self.elapsed = Instant::now()
-                .saturating_duration_since(start)
-                .as_secs_f64()
-                .min(self.total_length);
-            self.next_idx = self.events.partition_point(|(t, _)| *t <= self.elapsed);
-        }
-        self.paused_since = Some(Instant::now());
-        self.state = State::Paused;
+        self.sequencer.send(SequencerCommand::Pause);
     }
 
     pub(crate) fn toggle_play_pause(&mut self) {
-        match self.state {
+        match self.state() {
             State::Playing => self.pause(),
             _ => self.play(),
         }
     }
 
     pub(crate) fn stop(&mut self) {
-        self.start = None;
-        self.paused_since = None;
-        self.elapsed = 0.0;
-        self.next_idx = 0;
         self.pending_play = false;
-        self.state = State::Stopped;
-        self.all_notes_off();
-        self.reset_output();
+        self.sequencer.send(SequencerCommand::Stop);
     }
 
     pub(crate) fn seek(&mut self, position: f64) {
-        // clamp() lets NaN through and Duration::from_secs_f64 panics on it.
-        if !position.is_finite() {
-            return;
-        }
-        let position = position.clamp(0.0, self.total_length);
-        self.all_notes_off();
-
+        // The sequencer clamps and rejects NaN; clearing pending_play mirrors
+        // the old behaviour (a seek cancels a deferred play).
         self.pending_play = false;
-        self.paused_since = None;
-        self.elapsed = position;
-        self.next_idx = self.events.partition_point(|(t, _)| *t < position);
-
-        match self.state {
-            State::Playing => {
-                self.start = Some(Instant::now() - Duration::from_secs_f64(position));
-            }
-            State::Stopped => {
-                self.start = None;
-            }
-            // Paused: nothing to anchor — play() re-anchors from elapsed.
-            State::Paused => {}
-        }
-    }
-
-    /// Returns all MIDI events due up to the current time.
-    /// Called from the main (UI) thread.
-    pub(crate) fn tick(&mut self) -> Vec<MidiEvent> {
-        if self.state != State::Playing {
-            return Vec::new();
-        }
-
-        let Some(start) = self.start else {
-            return Vec::new();
-        };
-
-        let new_elapsed = Instant::now()
-            .saturating_duration_since(start)
-            .as_secs_f64();
-        let mut due = Vec::new();
-
-        // Advance through events that are due
-        while self.next_idx < self.events.len() {
-            let (t, _) = &self.events[self.next_idx];
-            if *t > new_elapsed {
-                break;
-            }
-            due.push(self.events[self.next_idx].1.clone());
-            self.next_idx += 1;
-        }
-
-        self.elapsed = if self.next_idx < self.events.len() {
-            new_elapsed
-        } else {
-            self.state = State::Stopped;
-            self.total_length
-        };
-
-        due
+        self.sequencer.send(SequencerCommand::Seek(position));
     }
 
     // ── Properties ──────────────────────────────────────────────
 
     pub(crate) fn state(&self) -> State {
-        self.state.clone()
+        self.transport.read_state()
     }
 
     pub(crate) fn elapsed(&self) -> f64 {
-        self.elapsed
+        self.transport.read_elapsed(self.total_length)
     }
 
     pub(crate) fn total_length(&self) -> f64 {
@@ -423,97 +351,74 @@ impl MidiEngine {
 
     /// Start the bundled FluidSynth backend. The worker loads the SoundFont
     /// and opens the audio device asynchronously; `poll_synth_event` reports
-    /// readiness and errors.
+    /// readiness and errors. The worker's command handle moves to the
+    /// sequencer, which becomes the sole producer of synth commands.
     pub(crate) fn open_synth(&mut self) -> Result<(), String> {
+        // Resolve the SoundFont and spawn the worker before touching any state:
+        // if either fails, the current output is left intact.
         let soundfont = config::soundfont_path()?;
-        let was_playing = self.state == State::Playing;
-        self.all_notes_off();
-        if was_playing {
-            self.pause();
-        }
+        let (handle, events) = synth::spawn(soundfont, platform::default_polyphony())?;
+        let was_playing = self.state() == State::Playing;
 
-        self.port = None;
-        self.port_name = None;
-        self.synth = None;
-        self.synth_events = None;
+        self.synth_events = Some(events);
         self.synth_ready = false;
         self.pending_play = false;
-
-        let (handle, events) = synth::spawn(soundfont, platform::default_polyphony())?;
-        self.synth = Some(handle);
-        self.synth_events = Some(events);
+        self.output = OutputKind::Synth;
         if was_playing {
+            // The sequencer pauses on output switch; resume once the worker
+            // reports ready (see `poll_synth_event`).
             self.pending_play = true;
         }
+        self.sequencer
+            .send(SequencerCommand::SetOutput(OutputSpec::Synth(handle), None));
         Ok(())
     }
 
-    pub(crate) fn open_port(&mut self, name: &str) -> Result<(), String> {
-        self.all_notes_off();
-        // Dropping the synth sender shuts its worker (and audio driver) down.
-        self.synth = None;
+    /// Request an external MIDI output. The connection is opened on the
+    /// sequencer's thread (its Android backend is JNI-backed and must not be
+    /// created and used on different threads), so success/failure arrives
+    /// asynchronously: this sets the mirror optimistically and
+    /// `poll_output_result` reverts it with a toast message on failure.
+    pub(crate) fn open_port(&mut self, name: &str) {
+        let (tx, rx) = mpsc::channel();
+        self.output = OutputKind::Port(name.to_string());
+        self.output_result = Some((name.to_string(), rx));
         self.synth_events = None;
         self.synth_ready = false;
         self.pending_play = false;
-        self.port = None;
-
-        let midi = match std::panic::catch_unwind(|| MidiOutput::new(MIDI_CLIENT_NAME)) {
-            Ok(Ok(midi)) => midi,
-            Ok(Err(e)) => return Err(format!("Failed to create MIDI output: {e}")),
-            // Same Android-context panic as in `list_ports`; surface it as a
-            // regular error. If construction succeeded the context exists, so
-            // the calls below cannot hit that panic.
-            Err(_) => return Err("MIDI output is unavailable on this device".to_string()),
-        };
-
-        let ports = midi.ports();
-        let port = ports
-            .iter()
-            .find_map(|p| {
-                midi.port_name(p)
-                    .ok()
-                    .and_then(|n| (n == name).then_some(p))
-            })
-            .ok_or_else(|| format!("Port not found: {name}"))?;
-
-        let conn = midi
-            .connect(port, "prelude-output")
-            .map_err(|e| format!("Failed to connect to port: {e}"))?;
-
-        self.port = Some(conn);
-        self.port_name = Some(name.to_string());
-        Ok(())
+        self.sequencer.send(SequencerCommand::SetOutput(
+            OutputSpec::Port(name.to_string()),
+            Some(tx),
+        ));
     }
 
     pub(crate) fn output_name(&self) -> Option<&str> {
-        if self.synth.is_some() {
-            Some(INTERNAL_OUTPUT_NAME)
-        } else {
-            self.port_name.as_deref()
+        match &self.output {
+            OutputKind::None => None,
+            OutputKind::Synth => Some(INTERNAL_OUTPUT_NAME),
+            OutputKind::Port(name) => Some(name),
         }
     }
 
     pub(crate) fn has_output(&self) -> bool {
-        self.synth.is_some() || self.port.is_some()
+        !matches!(self.output, OutputKind::None)
     }
 
     /// Poll the synth worker from the GTK loop. Ready/Error are applied here
-    /// so every caller observes the same transport state.
+    /// so every caller observes the same transport state. A deferred play
+    /// (see `play`) is released here once the worker reports ready.
     pub(crate) fn poll_synth_event(&mut self) -> Option<SynthEvent> {
-        let receiver = self.synth_events.take()?;
+        let receiver = self.synth_events.as_ref()?;
         let event = match receiver.try_recv() {
-            Ok(event) => {
-                self.synth_events = Some(receiver);
-                event
-            }
-            Err(TryRecvError::Empty) => {
-                self.synth_events = Some(receiver);
-                return None;
-            }
+            Ok(event) => event,
+            Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => {
-                self.synth = None;
+                self.synth_events = None;
                 self.synth_ready = false;
                 self.pending_play = false;
+                if matches!(self.output, OutputKind::Synth) {
+                    self.output = OutputKind::None;
+                }
                 return Some(SynthEvent::Error(
                     "The built-in audio engine stopped".to_string(),
                 ));
@@ -526,7 +431,7 @@ impl MidiEngine {
                 self.synth_ready = true;
                 if self.pending_play {
                     self.pending_play = false;
-                    self.play();
+                    self.sequencer.send(SequencerCommand::Play);
                 }
             }
             SynthEvent::Error(_) => {
@@ -539,62 +444,43 @@ impl MidiEngine {
         Some(event)
     }
 
-    pub(crate) fn set_audio_active(&self, active: bool) {
-        if let Some(synth) = &self.synth {
-            synth.send(if active {
-                SynthCommand::ResumeAudio
-            } else {
-                SynthCommand::SuspendAudio
-            });
+    /// Poll the result of an async external-port open. Returns a toast message
+    /// on failure (and clears the output mirror); `None` while the result is
+    /// pending or on success.
+    pub(crate) fn poll_output_result(&mut self) -> Option<String> {
+        let (name, rx) = self.output_result.take()?;
+        match rx.try_recv() {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => {
+                // The sequencer dropped the old output and could not open this
+                // one, so there is no output now.
+                self.output = OutputKind::None;
+                Some(format!("Cannot open {name}: {error}"))
+            }
+            Err(TryRecvError::Empty) => {
+                self.output_result = Some((name, rx));
+                None
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.output = OutputKind::None;
+                Some(format!("Cannot open {name}: the output stopped"))
+            }
         }
     }
 
-    pub(crate) fn shutdown_synth(&mut self) {
-        if let Some(synth) = self.synth.take() {
-            synth.send(SynthCommand::Shutdown);
-        }
+    pub(crate) fn set_audio_active(&self, active: bool) {
+        self.sequencer
+            .send(SequencerCommand::SetAudioActive(active));
+    }
+
+    /// Stop playback, tear the output down and end the sequencer thread. Used
+    /// on window close and Android shutdown.
+    pub(crate) fn shutdown(&mut self) {
+        self.sequencer.send(SequencerCommand::Shutdown);
         self.synth_events = None;
         self.synth_ready = false;
         self.pending_play = false;
-    }
-
-    /// Send a single event through the active output.
-    pub(crate) fn send_event(&mut self, ev: &MidiEvent) {
-        if let Some(synth) = &self.synth {
-            if self.synth_ready {
-                synth.send(SynthCommand::Event(ev.clone()));
-            }
-            return;
-        }
-        if let Some(ref mut port) = self.port {
-            let bytes = encode_event(ev);
-            if let Err(e) = port.send(&bytes) {
-                eprintln!("MIDI send error: {e}");
-            }
-        }
-    }
-
-    // ── Internal ────────────────────────────────────────────────
-
-    fn all_notes_off(&mut self) {
-        if let Some(synth) = &self.synth {
-            synth.send(SynthCommand::AllNotesOff);
-        }
-        if let Some(ref mut port) = self.port {
-            for ch in 0..16u8 {
-                for (cc, desc) in [(123, "all notes off"), (120, "all sound off")] {
-                    if let Err(e) = port.send(&encode_cc(ch, cc, 0)) {
-                        eprintln!("MIDI send error ({desc}): {e}");
-                    }
-                }
-            }
-        }
-    }
-
-    fn reset_output(&self) {
-        if let Some(synth) = &self.synth {
-            synth.send(SynthCommand::Reset);
-        }
+        self.output = OutputKind::None;
     }
 
     // ── SMF flattening (adapted from rust-vst3-host/midi_player.rs) ──

@@ -4,6 +4,7 @@ mod engine;
 mod midi_view;
 mod page_view;
 mod platform;
+mod sequencer;
 mod synth;
 
 use adw::prelude::*;

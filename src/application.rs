@@ -605,10 +605,10 @@ fn on_activate(
                     )));
                 }
             } else if let Some(name) = port_model.string(pos) {
-                if let Err(error) = engine.borrow_mut().open_port(name.as_ref()) {
-                    toast_overlay
-                        .add_toast(adw::Toast::new(&format!("Cannot open {name}: {error}")));
-                }
+                // The port is opened on the sequencer thread; a failure is
+                // reported asynchronously and toasted from the tick loop (see
+                // `MidiEngine::poll_output_result`).
+                engine.borrow_mut().open_port(name.as_ref());
             }
         },
     ));
@@ -814,9 +814,7 @@ fn on_activate(
         #[strong]
         engine,
         move |_| {
-            let mut engine = engine.borrow_mut();
-            engine.stop();
-            engine.shutdown_synth();
+            engine.borrow_mut().shutdown();
             glib::Propagation::Proceed
         },
     ));
@@ -913,6 +911,11 @@ fn start_tick_loop(
                     }
                 }
 
+                // ── Async output-switch result (external MIDI port) ──
+                if let Some(error) = engine.borrow_mut().poll_output_result() {
+                    toast_overlay.add_toast(adw::Toast::new(&error));
+                }
+
                 // ── Android foreground/background bridge ──
                 loop {
                     let event = lifecycle_rx.borrow_mut().try_recv();
@@ -931,25 +934,17 @@ fn start_tick_loop(
                             }
                         }
                         Ok(LifecycleEvent::Shutdown) => {
-                            let mut engine = engine.borrow_mut();
-                            engine.stop();
-                            engine.shutdown_synth();
+                            engine.borrow_mut().shutdown();
                             return glib::ControlFlow::Break;
                         }
                         Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                     }
                 }
 
-                // Short borrows only: never hold the engine across MIDI I/O
-                // or widget updates.
+                // Short borrows only: never hold the engine across widget
+                // updates. MIDI dispatch lives on the sequencer thread now, so
+                // the tick loop only reads transport state for the UI.
                 let state = engine.borrow().state();
-
-                if state == State::Playing {
-                    let due = engine.borrow_mut().tick();
-                    for ev in &due {
-                        engine.borrow_mut().send_event(ev);
-                    }
-                }
 
                 let total = engine.borrow().total_length();
                 let scale_active = seek_scale.state_flags().contains(gtk::StateFlags::ACTIVE);
@@ -978,7 +973,7 @@ fn start_tick_loop(
                     }
                 }
 
-                // NOTE: deliberately no re-stop() at EOF. engine.tick() parks
+                // NOTE: deliberately no re-stop() at EOF. The sequencer parks
                 // the state at Stopped/elapsed=total ("stay at the end"); an
                 // extra stop() here would rewind to 0:00 and flash the labels
                 // and the page view back to the first page every time a file
