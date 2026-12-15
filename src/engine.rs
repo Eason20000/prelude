@@ -375,10 +375,10 @@ impl MidiEngine {
     }
 
     /// Request an external MIDI output. The connection is opened on the
-    /// sequencer's thread (its Android backend is JNI-backed and must not be
-    /// created and used on different threads), so success/failure arrives
-    /// asynchronously: this sets the mirror optimistically and
-    /// `poll_output_result` reverts it with a toast message on failure.
+    /// sequencer's thread (it keeps midir connections on one thread; the
+    /// connection is `!Sync`), so success/failure arrives asynchronously: this
+    /// sets the mirror optimistically and `poll_output_result` reverts it with
+    /// a toast message on failure.
     pub(crate) fn open_port(&mut self, name: &str) {
         let (tx, rx) = mpsc::channel();
         self.output = OutputKind::Port(name.to_string());

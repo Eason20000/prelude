@@ -151,11 +151,12 @@ pub(crate) enum SequencerCommand {
     /// Suspend/resume the built-in synth's audio driver (the Android
     /// background/foreground bridge). Forwarded verbatim to the synth worker.
     SetAudioActive(bool),
-    /// Replace the active output. The sequencer silences and pauses on the old
-    /// output, drops it, then installs the new one. A `Port` is opened on the
-    /// sequencer's own thread — `MidiOutputConnection` is `!Sync` and its
-    /// Android backend is JNI-backed, so it must never be created on one thread
-    /// and used on another. `reply` (when present) receives Ok/Err so the UI
+    /// Replace the active output. The sequencer silences on the old output
+    /// (and pauses it when moving to the built-in synth, see `set_output`),
+    /// drops it, then installs the new one. A `Port` is opened on the
+    /// sequencer's own thread: `MidiOutputConnection` is `!Sync`, and keeping
+    /// it on a single thread avoids cross-thread questions across the
+    /// platform backends. `reply` (when present) receives Ok/Err so the UI
     /// can toast a failure; the built-in synth needs no reply (it cannot fail
     /// here).
     SetOutput(OutputSpec, Option<Sender<Result<(), String>>>),
@@ -283,7 +284,9 @@ impl Sequencer {
 
     /// How long to wait for the next command before the next event is due.
     fn deadline_delay(&self) -> Duration {
-        if self.state != State::Playing {
+        // `start` is always Some while Playing; the guard only rules out a
+        // wait of 0 (which would spin) if that invariant is ever broken.
+        if self.state != State::Playing || self.start.is_none() {
             return IDLE_WAIT;
         }
         match self.events.get(self.next_idx) {
@@ -373,6 +376,23 @@ impl Sequencer {
         self.reset_output();
     }
 
+    /// Anchor song position `pos` against the monotonic clock: the anchor is
+    /// `now - pos`, so the event at song time `t` is due at `anchor + t`.
+    /// `Instant - Duration` panics when `pos` exceeds the clock reading
+    /// (reachable on a freshly booted device: uptime of minutes plus a long
+    /// song seeked past it); that position simply does not exist in the clock
+    /// domain yet, so fall back to starting from 0.
+    fn anchor_at(&mut self, pos: f64) -> Instant {
+        match Instant::now().checked_sub(Duration::from_secs_f64(pos)) {
+            Some(start) => start,
+            None => {
+                self.parked = 0.0;
+                self.next_idx = 0;
+                Instant::now()
+            }
+        }
+    }
+
     fn play(&mut self) {
         if self.events.is_empty() || self.state == State::Playing {
             return;
@@ -388,7 +408,7 @@ impl Sequencer {
 
         // Anchor playback on the current position — independent of how long we
         // were paused or whether we sought while paused.
-        let start = Instant::now() - Duration::from_secs_f64(self.parked);
+        let start = self.anchor_at(self.parked);
         self.transport.publish_playing(start);
         self.start = Some(start);
         self.state = State::Playing;
@@ -443,7 +463,7 @@ impl Sequencer {
 
         match self.state {
             State::Playing => {
-                let start = Instant::now() - Duration::from_secs_f64(position);
+                let start = self.anchor_at(position);
                 self.transport.publish_playing(start);
                 self.start = Some(start);
             }
@@ -486,39 +506,51 @@ impl Sequencer {
                 self.output = Output::Synth(handle);
                 Ok(())
             }
-            OutputSpec::Port(name) => {
-                // Open the connection on this thread. Mirrors the old
-                // `MidiEngine::open_port`, including the Android ndk-context
-                // panic guard (midir aborts instead of returning Err when no
-                // Android context was handed to it).
-                let midi = match std::panic::catch_unwind(|| MidiOutput::new(MIDI_CLIENT_NAME)) {
-                    Ok(Ok(midi)) => midi,
-                    Ok(Err(error)) => {
-                        return Err(format!("Failed to create MIDI output: {error}"));
+            OutputSpec::Port(name) => match Self::open_port(&name) {
+                Ok(connection) => {
+                    self.output = Output::Port(connection);
+                    Ok(())
+                }
+                Err(error) => {
+                    // The outgoing output is already torn down. Stop a running
+                    // transport so the UI does not claim Playing with no
+                    // output; an idle transport stays idle.
+                    if self.state == State::Playing {
+                        self.pause();
                     }
-                    Err(_) => {
-                        return Err("MIDI output is unavailable on this device".to_string());
-                    }
-                };
-
-                let ports = midi.ports();
-                let port = ports
-                    .iter()
-                    .find_map(|p| {
-                        midi.port_name(p)
-                            .ok()
-                            .and_then(|n| (n == name).then_some(p))
-                    })
-                    .ok_or_else(|| format!("Port not found: {name}"))?;
-
-                let connection = midi
-                    .connect(port, "prelude-output")
-                    .map_err(|error| format!("Failed to connect to port: {error}"))?;
-
-                self.output = Output::Port(connection);
-                Ok(())
-            }
+                    Err(error)
+                }
+            },
         }
+    }
+
+    /// Open a midir connection to the named output port. Runs on the
+    /// sequencer's thread. The `catch_unwind` mirrors the old
+    /// `MidiEngine::open_port` panic guard (midir aborts instead of returning
+    /// Err when no Android context was handed to it).
+    fn open_port(name: &str) -> Result<MidiOutputConnection, String> {
+        let midi = match std::panic::catch_unwind(|| MidiOutput::new(MIDI_CLIENT_NAME)) {
+            Ok(Ok(midi)) => midi,
+            Ok(Err(error)) => {
+                return Err(format!("Failed to create MIDI output: {error}"));
+            }
+            Err(_) => {
+                return Err("MIDI output is unavailable on this device".to_string());
+            }
+        };
+
+        let ports = midi.ports();
+        let port = ports
+            .iter()
+            .find_map(|p| {
+                midi.port_name(p)
+                    .ok()
+                    .and_then(|n| (n == name).then_some(p))
+            })
+            .ok_or_else(|| format!("Port not found: {name}"))?;
+
+        midi.connect(port, "prelude-output")
+            .map_err(|error| format!("Failed to connect to port: {error}"))
     }
 
     /// Tear the current output down: an outgoing synth worker is told to shut
